@@ -889,7 +889,6 @@ mod name_tests {
         assert_eq!(g.focus, 0);
         // Every slot, including the former player slot, is driven by AI.
         let start = (b.bots[0].x, b.bots[0].z);
-        drop(b);
         for _ in 0..120 {
             g.simulate(Cmd::default());
         }
