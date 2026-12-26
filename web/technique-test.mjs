@@ -1,0 +1,60 @@
+// Play the normal workshop and battle; record frames produced by the game.
+import {createRequire} from 'node:module';
+import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
+const {chromium}=createRequire(import.meta.url)(process.env.MECH_PLAYWRIGHT||'playwright');
+const out=process.env.MECH_SHOTS||'/tmp/duel-techniques',url=process.env.MECH_PLAY_URL||'http://127.0.0.1:4190/';
+await fs.mkdir(out,{recursive:true});
+const browser=await chromium.launch({executablePath:process.env.MECH_BROWSER||undefined,headless:true,args:['--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required']});
+try{
+ const page=await browser.newPage({viewport:{width:640,height:480}});
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{
+    let state;window.recorded=[];Object.defineProperty(window,'mechState',{configurable:true,get(){return state},set(s){
+        state=s;if(!window.snapDuel || s.page!=='Fight')return;
+        if(window.recorded.length>=54)return;
+        window.recorded.push({tick:s.tick,cast:s.cast||null,src:document.querySelector('canvas').toDataURL('image/jpeg',.93)});
+    }});
+ });
+ const tap=async k=>{await page.keyboard.down(k);await page.waitForTimeout(78);await page.keyboard.up(k);await page.waitForTimeout(80)};
+ const wait=async fn=>page.waitForFunction(fn,null,{timeout:18000});
+ await page.goto(url+'?playtest=1');await wait(()=>window.mechState?.page==='Desk');
+ for(let i=0;i<4;i++)await tap('ArrowDown');await tap('Enter');await wait(()=>mechState.page==='Parts');
+ const base=await page.evaluate(()=>mechState.visual);
+ for(let i=0;i<6;i++){
+    let id=await page.evaluate(()=>mechState.skill);
+    while(id!==i){await tap('ArrowDown');id=await page.evaluate(()=>mechState.skill);}
+    const s=await page.evaluate(()=>mechState);assert.deepEqual(s.visual,base);assert.equal(s.vertices,25656);
+    if(i===2)await page.screenshot({path:path.join(out,'selection.png')});
+    await tap('KeyU');await wait(()=>mechState.page==='Fight' && mechState.ready);
+    await page.evaluate(()=>{window.recorded=[];window.snapDuel=true});
+    for(let attempt=0;attempt<4;attempt++){await tap('KeyC');if(await page.evaluate(()=>mechState.cooldown>0))break;}
+    await wait(()=>mechState.cooldown>0);
+    try{await wait(()=>window.recorded.some(s=>s.cast?.fired));}catch(e){
+        console.error(await page.evaluate(()=>({state:mechState,observations:recorded.slice(0,24).map(f=>[f.tick,f.cast])})));await page.screenshot({path:path.join(out,'failed.png')});throw e;}
+    await page.waitForTimeout(850);
+    const frames=await page.evaluate(()=>{window.snapDuel=false;return window.recorded});
+    const active=frames.filter(f=>f.cast?.id===i);assert(active.some(f=>f.cast.fired));
+    const targetAge=[5,7,4,8,7,9][i];
+    const best=active.filter(f=>f.cast.fired).sort((a,b)=>Math.abs(a.cast.age-a.cast.delay-targetAge)-Math.abs(b.cast.age-b.cast.delay-targetAge))[0];
+    const write=async(file,f)=>fs.writeFile(file,Buffer.from(f.src.split(',')[1],'base64'));
+    await write(path.join(out,'tech-'+i+'.jpg'),best);
+    const dir=path.join(out,'motion-'+i);await fs.mkdir(dir,{recursive:true});
+    for(let k=0;k<frames.length;k++)await write(path.join(dir,String(k).padStart(3,'0')+'.jpg'),frames[k]);
+    await fs.writeFile(path.join(dir,'timing.json'),JSON.stringify(frames.map(({tick,cast})=>({tick,cast}))));
+    console.log('R2',i,'frames',frames.length,'age',best.cast.age,'release',best.cast.delay);
+    await tap('KeyP');await wait(()=>mechState.page==='Parts');
+ }
+ await tap('Enter');await wait(()=>mechState.page==='Desk' && mechState.skill===5);
+ await tap('KeyO');await wait(()=>mechState.page==='Brief');await tap('ArrowRight');await tap('ArrowDown');await tap('ArrowRight');await tap('KeyP');await wait(()=>mechState.page==='Fight' && mechState.duo && mechState.map===1);
+ await page.keyboard.down('ArrowUp');await page.waitForTimeout(580);await page.keyboard.up('ArrowUp');
+ await wait(()=>mechState.ready);await page.evaluate(()=>{window.recorded=[];window.snapDuel=true});
+ await tap('KeyC');await wait(()=>mechState.cooldown>0);await wait(()=>mechState.cast?.id===5 && mechState.cast.fired);
+ await page.keyboard.down('Space');await page.waitForTimeout(850);await page.keyboard.down('ArrowRight');
+ await page.screenshot({path:path.join(out,'match.png')});
+ await page.waitForTimeout(1400);await page.keyboard.up('ArrowRight');await page.keyboard.up('Space');
+ const match=await page.evaluate(()=>{window.snapDuel=false;return window.recorded});
+ const dir=path.join(out,'motion-match');await fs.mkdir(dir,{recursive:true});
+ for(let i=0;i<match.length;i++)await fs.writeFile(path.join(dir,String(i).padStart(3,'0')+'.jpg'),Buffer.from(match[i].src.split(',')[1],'base64'));
+ await fs.writeFile(path.join(dir,'timing.json'),JSON.stringify(match.map(({tick,cast})=>({tick,cast}))));
+ assert.deepEqual(errors,[]);console.log('PASS: six unchanged preview meshes and trial releases; equipped flywheel executed in a scored match.');
+}finally{await browser.close()}

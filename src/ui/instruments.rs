@@ -1,0 +1,250 @@
+use super::*;
+use mech_designer::sim::Action;
+const JADE: u32 = 0x8de3cd;
+const PEACH: u32 = 0xffaa88;
+const COPPER: u32 = 0xe4b47d;
+impl Ui {
+    pub(super) fn blit(&self, t: r::Texture2D, src: [f32; 4], dst: [f32; 4], tint: u32) {
+        unsafe {
+            r::DrawTexturePro(
+                t,
+                r::Rectangle {
+                    x: src[0],
+                    y: src[1],
+                    width: src[2],
+                    height: src[3],
+                },
+                r::Rectangle {
+                    x: self.ox + dst[0] * self.s,
+                    y: self.oy + dst[1] * self.s,
+                    width: dst[2] * self.s,
+                    height: dst[3] * self.s,
+                },
+                r::Vector2 { x: 0., y: 0. },
+                0.,
+                color(tint),
+            )
+        }
+    }
+    pub(super) fn mark(&self, k: usize, x: i32, y: i32, size: i32, tint: u32) {
+        self.blit(
+            self.marks,
+            [(k * 128) as f32, 0., 128., 128.],
+            [x as f32, y as f32, size as f32, size as f32],
+            tint,
+        )
+    }
+    fn ticks(&self, x: i32, y: i32, w: i32, h: i32, n: i32, f: f32, lit: u32, empty: u32) {
+        let filled = (w as f32 * f.clamp(0., 1.)).round() as i32;
+        for k in 0..n {
+            let left = k * w / n;
+            let width = ((k + 1) * w / n - left - 2).max(1);
+            self.rect(x + left, y, width, h, empty);
+            let used = (filled - left).clamp(0, width);
+            if used > 0 {
+                self.rect(x + left, y, used, h, lit);
+            }
+        }
+    }
+    pub(super) fn combat_hud(&self, g: &Game) {
+        let b = g.battle.as_ref().unwrap();
+        let me = &b.bots[0];
+        for q in [
+            [6., 6., 628., 52.],
+            [7., 359., 251., 117.],
+            [395., 376., 240., 100.],
+        ] {
+            let dst = if q[0] == 7. {
+                [7., 359., 178., 117.]
+            } else {
+                q
+            };
+            self.blit(self.instruments, q.map(|v| v * 2.), dst, 0xffffff);
+        }
+        let score = if b.drill {
+            [me.hp.max(0), b.bots[1].hp.max(0)]
+        } else {
+            b.bank
+        };
+        self.txt(50, 17, "我方", 0, JADE);
+        self.txt(104, 12, &score[0].to_string(), 4, INK);
+        self.txt(452, 12, &score[1].to_string(), 4, INK);
+        self.txt(553, 17, if b.drill { "靶机" } else { "对手" }, 0, PEACH);
+        self.ticks(
+            21,
+            44,
+            177,
+            4,
+            12,
+            score[0] as f32 / if b.drill { me.max as f32 } else { 6000. },
+            JADE,
+            0x4a6058,
+        );
+        self.ticks(
+            442,
+            44,
+            177,
+            4,
+            12,
+            score[1] as f32 / if b.drill { b.bots[1].max as f32 } else { 6000. },
+            PEACH,
+            0x4a6058,
+        );
+        let sec = 180 - b.tick.min(10800) / 60;
+        self.centered(
+            320,
+            12,
+            &if b.drill {
+                "试招".into()
+            } else {
+                format!("{:02}:{:02}", sec / 60, sec % 60)
+            },
+            4,
+            if sec <= 30 { BRASS } else { PAPER },
+        );
+        let hp = me.hp.max(0) as f32 / me.max as f32;
+        self.txt(15, 375, "耐久", 0, INK);
+        self.txt(61, 370, &format!("{} / {}", me.hp.max(0), me.max), 3, INK);
+        self.ticks(
+            21,
+            398,
+            150,
+            5,
+            10,
+            hp,
+            if hp <= 0.25 { PEACH } else { JADE },
+            0x4c615b,
+        );
+        self.txt(15, 407, "喷射", 0, INK);
+        self.ticks(
+            51,
+            415,
+            38,
+            7,
+            5,
+            me.fuel / me.d.p(2).n("tank"),
+            JADE,
+            0x53685f,
+        );
+        self.txt(96, 407, "觉醒", 0, INK);
+        self.ticks(
+            132,
+            415,
+            40,
+            7,
+            5,
+            if me.burst > 0. {
+                me.burst / 6.
+            } else {
+                me.meter / 100.
+            },
+            COPPER,
+            0x53685f,
+        );
+        let left = (b.bank[0] - me.d.cost()).max(0);
+        self.txt(
+            20,
+            447,
+            if b.drill {
+                "START 返回工坊"
+            } else if !me.alive() {
+                "机体复活中"
+            } else if me.hot {
+                "喷射过热"
+            } else if me.overdrive > 0. {
+                "飞轮超频中"
+            } else if me.burst > 0. {
+                "觉醒中"
+            } else if me.meter >= 100. {
+                "SELECT  觉醒就绪"
+            } else if me.act == Action::Land {
+                "落地硬直"
+            } else if left == 0 {
+                "下次击坠：败北"
+            } else if left < me.d.cost() {
+                "下次击坠：超支"
+            } else {
+                "下次满耐久复活"
+            },
+            0,
+            if left == 0 || me.hot { PEACH } else { 0xc5d6c7 },
+        );
+        self.rect(17, 434, 155, 2, 0x47615a);
+        if b.bots.len() == 4 {
+            let a = &b.bots[1];
+            self.rect(12, 333, 186, 27, DEEP);
+            self.rect(12, 333, 3, 27, JADE);
+            self.txt(
+                21,
+                336,
+                &format!("僚机  {} / {}", a.hp.max(0), a.max),
+                0,
+                INK,
+            );
+        }
+        let k = me.d.parts[4] as usize;
+        let arm = me.d.p(3);
+        for (j, key, name) in [(0, "A", "cooldown"), (1, "R1", "sub_cd")] {
+            let x = 432 + j as i32 * 99;
+            self.rect(x, 349, 98, 25, DEEP);
+            self.txt(x + 4, 350, key, 0, INK);
+            self.ticks(
+                x + 31,
+                359,
+                61,
+                6,
+                6,
+                1. - me.cd[j] / arm.n(name),
+                if j == 0 { JADE } else { COPPER },
+                0x465956,
+            );
+        }
+        let spec = me.d.p(4);
+        let cast = b.casts.iter().rev().find(|c| c.owner == 0);
+        self.mark(
+            k,
+            414,
+            400,
+            44,
+            if me.cd[3] > 0. && cast.is_none() {
+                0xbba98c
+            } else {
+                0xfee2a8
+            },
+        );
+        self.centered(436, 442, "R2", 2, INK);
+        self.txt(477, 395, &spec.name, 3, PAPER);
+        let status = if let Some(c) = cast {
+            if c.fired {
+                "释放".into()
+            } else {
+                "起手".into()
+            }
+        } else if !me.alive() {
+            "复归中".into()
+        } else if me.cd[3] > 0.01 {
+            format!("冷却  {:.1}s", me.cd[3])
+        } else if !me.can_cast() {
+            "动作中".into()
+        } else {
+            "就绪".into()
+        };
+        self.txt(
+            478,
+            433,
+            &status,
+            0,
+            if cast.is_some() { BRASS } else { MINT },
+        );
+        self.ticks(
+            478,
+            458,
+            134,
+            4,
+            10,
+            1. - me.cd[3] / spec.n("cooldown"),
+            0x467e70,
+            0xc8bea6,
+        );
+    }
+}

@@ -1,0 +1,13 @@
+# 机甲设计师 · 素材来源
+
+三座竞技场的远景取自原创生成画《联赛景片》（art/material-originals/league-stage-cycloramas.jpg）。scripts/league-surfaces.py 分别制作天幕、选场明信片、台面丝印与掩体饰面，并按实际场地布局烘焙投影。大招印章和墨迹使用原创原画；scripts/prepare-combat-art.py 制作特效图集和战斗仪表。弹道、刃光、喷口与命中效果在游戏内实时绘制；scripts/league-audio.py 合成六件武装、挥斩和格挡的音色。
+
+六张设定图（纸燕、铜尺、方堡及三座竞技场）和四张漫反射材质原图由内置 GenerateImage 文生图工具按原创美术企划生成。原图位于 art/references 和 art/material-originals；参考图用于轮廓与色板比对。游戏图集由原始材质裁切、校色并缩放至 1024×1024。机库封面来自机体设定图。
+
+工坊切割垫插画和模型转印纹样原画由内置 GenerateImage 生成，分别存于 art/material-originals/atelier-workbench.jpg、enamel-transfers.jpg。scripts/prepare-liveries.py 将纹样分版，按 assets/data/liveries.json 的配色印在漆面与游戏色样册上。试作象牙与 14 款奖励涂装各使用一张 512×512 PNG：外甲按机体坐标连续铺色，骨架、金属与光学件使用独立色区。art/liveries-contact.png 收录全部 15 张色样。
+
+机体和场地使用本项目 Blender 脚本原创建模、UV、导出。art/white 和 art/painted 是相同取景下的白模与着色实拍渲染。Gizlet Sans 使用 Gizlet Runtime 官方字体；所附许可随字体分发。
+
+程序生成的原创工作台旋律与交互音效由 `scripts/make-audio.py` 生成。三套样机均有机械骨架；Blender 动作库和运行时姿态插值都读取 `assets/data/motion.json`。字体来源为 Gizlet 官方 Runtime v0.28.1，原始镜像 SHA-256：c2c14b58983a50df596b077407ddfe7a893f1b019d4c6c12a92b32669e9d9973。浏览器内的输入 SDK 是 Gizlet device-input v2.0.0 的原始发行模块，随附上游许可。
+
+命名页的拼音输入法复用 gizlet/rayui v0.10.1 的 `src/ime.rs` 引擎（MIT，Copyright (c) 2026 gizlet）与标准中文拼音表 `assets/ime/zh.bin`；引擎源码见 `src/ime.rs`，词典与字体授权说明见 `assets/ime/NOTICES.txt`。

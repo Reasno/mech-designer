@@ -1,0 +1,481 @@
+mod combat_fx;
+mod duel_stage;
+mod model;
+mod platform;
+mod pose;
+mod scene;
+mod ui;
+use gizlet_device_input::{Button as B, Input};
+use mech_designer::{
+    flow::{Game, Key, Page},
+    sim::{Cmd, DT},
+};
+use raylib_sys as r;
+use std::ffi::CString;
+struct App {
+    g: Game,
+    models: model::Models,
+    ui: ui::Ui,
+    input: Input,
+    previous: u32,
+    accum: f32,
+    clock: f32,
+    last_jump: f32,
+    prior_axis: (i8, i8),
+    sounds: Vec<r::Sound>,
+    music: Option<r::Music>,
+    root: std::path::PathBuf,
+    baseline: bool,
+    bench: Option<usize>,
+    #[cfg(target_os = "emscripten")]
+    inspect: bool,
+    intervals: Vec<f64>,
+    presented: f64,
+    pending: Cmd,
+    frames: u64,
+}
+impl App {
+    fn frame(&mut self) {
+        let dt = unsafe { r::GetFrameTime() }.clamp(0., 0.15);
+        self.clock += dt;
+        self.frames += 1;
+        #[cfg(target_os = "emscripten")]
+        unsafe {
+            let w = platform::mech_dimension(0);
+            let h = platform::mech_dimension(1);
+            if w > 0 && h > 0 && (r::GetScreenWidth(), r::GetScreenHeight()) != (w, h) {
+                r::SetWindowSize(w, h)
+            }
+        }
+        if self.ui.size
+            != (unsafe { r::GetScreenWidth() }, unsafe {
+                r::GetScreenHeight()
+            })
+        {
+            self.ui = ui::Ui::load(&self.root)
+        }
+        #[cfg(target_os = "emscripten")]
+        let active = unsafe { platform::mech_active() != 0 };
+        #[cfg(not(target_os = "emscripten"))]
+        let active = cfg!(feature = "gizlet-os") || unsafe { r::IsWindowFocused() };
+        let f = self.input.read(self.clock as f64);
+        let held = |b: B| f.active(b);
+        let edge = |b: B| held(b) && self.previous & (1 << b as u8) == 0;
+        let (sx, sy) = f.mapped.sticks[0];
+        let axis = (
+            if sx.abs() > 0.58 {
+                sx.signum() as i8
+            } else {
+                0
+            },
+            if sy.abs() > 0.58 {
+                sy.signum() as i8
+            } else {
+                0
+            },
+        );
+        let k = Key {
+            up: edge(B::Up) || (axis.1 < 0 && axis.1 != self.prior_axis.1),
+            down: edge(B::Down) || (axis.1 > 0 && axis.1 != self.prior_axis.1),
+            left: edge(B::Left) || (axis.0 < 0 && axis.0 != self.prior_axis.0),
+            right: edge(B::Right) || (axis.0 > 0 && axis.0 != self.prior_axis.0),
+            a: edge(B::A),
+            b: edge(B::B),
+            x: edge(B::X),
+            y: edge(B::Y),
+            start: edge(B::Start),
+            select: edge(B::Select),
+            r: edge(B::R1),
+            l: edge(B::L1),
+            r2: edge(B::R2),
+            l2: edge(B::L2),
+        };
+        let mut c = Cmd {
+            x: if sx.abs() > 0.01 {
+                sx
+            } else {
+                i32::from(held(B::Right)) as f32 - i32::from(held(B::Left)) as f32
+            },
+            z: if sy.abs() > 0.01 {
+                -sy
+            } else {
+                i32::from(held(B::Up)) as f32 - i32::from(held(B::Down)) as f32
+            },
+            shoot: held(B::A),
+            melee: held(B::X),
+            sub: held(B::R1),
+            skill: edge(B::R2),
+            step: edge(B::L2),
+            guard: held(B::L1),
+            jump: k.b,
+            rise: held(B::B),
+            dash: k.b && self.clock - self.last_jump <= 0.26,
+            lock: k.y,
+            burst: k.select,
+        };
+        let old = self.g.page;
+        let prior_tick = self.g.battle.as_ref().map_or(0, |b| b.tick);
+        self.g.event = 0;
+        if self.bench.is_some() {
+            if self.frames <= 180 {
+                for _ in 0..2 {
+                    self.g.battle.as_mut().unwrap().advance(None)
+                }
+            }
+        } else if active {
+            self.g.input(k)
+        } else if old == Page::Fight {
+            self.g.go(Page::Pause)
+        }
+        if self.bench.is_some() {
+            self.accum = DT;
+        } else if old == Page::Fight && self.g.page == Page::Fight {
+            if k.b {
+                self.last_jump = self.clock
+            }
+            self.g.view = (self.g.view + f.mapped.sticks[1].0 * dt * 1.5).clamp(-1.2, 1.2);
+            self.g.pitch = (self.g.pitch - f.mapped.sticks[1].1 * dt).clamp(-0.65, 1.2);
+            let p = &mut self.pending;
+            p.jump |= c.jump;
+            p.dash |= c.dash;
+            p.step |= c.step;
+            p.lock |= c.lock;
+            p.skill |= c.skill;
+            p.burst |= c.burst;
+            p.shoot |= c.shoot;
+            p.melee |= c.melee;
+            p.sub |= c.sub;
+            self.accum += dt;
+            let mut first = true;
+            while self.accum >= DT {
+                if first {
+                    c.jump = p.jump;
+                    c.dash = p.dash;
+                    c.step = p.step;
+                    c.lock = p.lock;
+                    c.skill = p.skill;
+                    c.burst = p.burst;
+                    c.shoot |= p.shoot;
+                    c.melee |= p.melee;
+                    c.sub |= p.sub;
+                    *p = Cmd::default();
+                    first = false
+                } else {
+                    c.jump = false;
+                    c.dash = false;
+                    c.step = false;
+                    c.lock = false;
+                    c.skill = false;
+                    c.burst = false
+                }
+                self.g.simulate(c);
+                self.accum -= DT
+            }
+        } else {
+            self.accum = 0.;
+            self.pending = Cmd::default();
+            if self.g.page == Page::Desk || (self.g.page == Page::Parts && self.g.slot != 4) {
+                self.g.turn += dt * 0.19
+            }
+        }
+        self.prior_axis = axis;
+        self.previous = f.mapped.bits();
+        if self.g.dirty && self.bench.is_none() {
+            match platform::save(&self.g.garage) {
+                Ok(()) => self.g.dirty = false,
+                Err(e) => self.g.message = e,
+            }
+        }
+        if let Some(m) = self.music {
+            unsafe { r::UpdateMusicStream(m) }
+        }
+        if !self.sounds.is_empty() {
+            if old == Page::Fight && self.g.page == Page::Fight && self.bench.is_none() {
+                if let Some(b) = &self.g.battle {
+                    for e in b
+                        .releases
+                        .iter()
+                        .filter(|e| e.born > prior_tick && e.owner == 0)
+                    {
+                        let s = self.sounds[11 + e.kind as usize];
+                        unsafe {
+                            r::SetSoundPitch(s, if e.alt { 0.80 } else { 1. });
+                            r::PlaySound(s);
+                        }
+                    }
+                    if b.fx.iter().any(|e| {
+                        e.born > prior_tick && e.kind == mech_designer::sim::ImpactKind::Block
+                    }) {
+                        unsafe {
+                            r::PlaySound(self.sounds[18]);
+                        }
+                    }
+                    if b.bots[0].act == mech_designer::sim::Action::Melee
+                        && b.tick > prior_tick
+                        && b.bots[0].hold > (0.25 - (b.tick - prior_tick) as f32 * DT)
+                    {
+                        unsafe {
+                            r::PlaySound(self.sounds[17]);
+                        }
+                    }
+                    if let Some(c) = b.casts.iter().find(|c| {
+                        c.owner == 0
+                            && c.fired
+                            && c.born + c.delay > prior_tick
+                            && c.born + c.delay <= b.tick
+                    }) {
+                        unsafe {
+                            r::PlaySound(self.sounds[5 + c.kind as usize]);
+                        }
+                    }
+                }
+            }
+            let idx = if self.g.page != Page::Fight && self.g.event > 0 {
+                Some(0)
+            } else {
+                match self.g.event {
+                    1 if self.g.battle.as_ref().is_some_and(|b| {
+                        b.releases
+                            .iter()
+                            .any(|e| e.owner != 0 && e.born > prior_tick)
+                    }) =>
+                    {
+                        Some(1)
+                    }
+                    2 => Some(2),
+                    3 => Some(3),
+                    4 => Some(4),
+                    _ => None,
+                }
+            };
+            if let Some(i) = idx {
+                unsafe { r::PlaySound(self.sounds[i]) }
+            }
+        }
+        unsafe { r::BeginDrawing() };
+        scene::draw(
+            &self.g,
+            &mut self.models,
+            self.clock,
+            (self.accum / DT).clamp(0., 1.),
+            self.baseline,
+        );
+        self.ui.draw(&self.g);
+        unsafe { r::EndDrawing() }
+        if self.bench.is_some() {
+            let now = unsafe { r::GetTime() };
+            if (31..=180).contains(&self.frames) {
+                self.intervals.push((now - self.presented) * 1000.)
+            }
+            self.presented = now;
+            if self.frames == 180 {
+                self.intervals.sort_by(f64::total_cmp);
+                #[cfg(not(target_os = "emscripten"))]
+                {
+                    println!(
+                        "frames={} mean_ms={:.3} p95_ms={:.3} vertices={}",
+                        self.intervals.len(),
+                        self.intervals.iter().sum::<f64>() / self.intervals.len() as f64,
+                        self.intervals[142],
+                        self.models.vertices
+                    );
+                    self.g.exit = true;
+                }
+            }
+        }
+        #[cfg(target_os = "emscripten")]
+        if self.inspect
+            && (self.frames % 4 == 0 || (self.bench.is_none() && self.g.page == Page::Fight))
+        {
+            let b = self.g.battle.as_ref();
+            let state = serde_json::json!({"page":format!("{:?}",self.g.page),"row":self.g.row,"frame":self.frames,"map":self.g.map,"duo":self.g.duo,"bank":b.map(|q|q.bank),"tick":b.map(|q|q.tick),"hp":b.map(|q|q.bots[0].hp),"target":b.map(|q|q.bots[0].target),"x":b.map(|q|q.bots[0].x),"entries":self.g.garage.entries.len(),"known":self.g.garage.catalog().len(),"unlocked":self.g.garage.unlocked.len(),"livery":self.g.designer.livery,"reward":self.g.reward,"vertices":self.models.vertices,"draws":self.models.draws});
+            let mut state = state;
+            state["skill"] = self.g.preview().parts[4].into();
+            state["visual"] = serde_json::json!(self.g.preview().visual_parts());
+            if let Some(b) = b {
+                let me = &b.bots[0];
+                let target = &b.bots[me.target];
+                state["distance"] = (me.x - target.x).hypot(me.z - target.z).into();
+                state["ready"] = me.can_cast().into();
+                state["cooldown"] = me.cd[3].into();
+                state["weapon"] = me.d.parts[3].into();
+                state["disc"] = b
+                    .shots
+                    .iter()
+                    .find(|s| s.kind == 4 && s.owner == 0 && s.alt)
+                    .map(|s| {
+                        if s.v == [0.; 3] {
+                            "hold"
+                        } else if s.age > 0.95 {
+                            "return"
+                        } else {
+                            "flight"
+                        }
+                    })
+                    .into();
+                state["action"] = format!("{:?}", me.act).into();
+                state["targetHp"] = target.hp.into();
+                state["releases"] = serde_json::json!(
+                    b.releases
+                        .iter()
+                        .filter(|e| e.owner == 0)
+                        .map(|e| (e.kind, e.alt, e.born))
+                        .collect::<Vec<_>>()
+                );
+                state["contacts"] = serde_json::json!(
+                    b.fx.iter()
+                        .filter(|e| e.pair == Some((0, me.target)))
+                        .map(|e| (format!("{:?}", e.kind), e.born))
+                        .collect::<Vec<_>>()
+                );
+                if let Some(c) = b.casts.iter().find(|c| c.owner == 0) {
+                    state["cast"] = serde_json::json!({"id":c.kind,"age":c.age(b.tick),"delay":c.delay,"fired":c.fired});
+                }
+            }
+            if self.intervals.len() == 150 {
+                state["meanMs"] = (self.intervals.iter().sum::<f64>() / 150.).into();
+                state["p95Ms"] = self.intervals[142].into()
+            }
+            let msg = CString::new(state.to_string()).unwrap();
+            unsafe { platform::mech_observe(msg.as_ptr()) }
+        }
+    }
+}
+fn main() {
+    let root = platform::root();
+    let cap = if cfg!(feature = "gizlet-os") { 32 } else { 60 };
+    unsafe {
+        r::SetTraceLogLevel(r::TraceLogLevel::LOG_WARNING as i32);
+        r::SetConfigFlags(r::ConfigFlags::FLAG_WINDOW_RESIZABLE as u32);
+        r::InitWindow(640, 480, c"机甲设计师".as_ptr());
+        // The playable table is 28 units wide. The outer tabletop is 150.
+        // Keep the depth range tight without cutting it off at the far corners.
+        r::rlSetClipPlanes(0.18, 128.);
+        r::SetExitKey(0);
+        r::SetTargetFPS(cap);
+        r::InitAudioDevice()
+    };
+    let mut sounds = vec![];
+    let mut music = None;
+    if unsafe { r::IsAudioDeviceReady() } {
+        for n in [
+            "tick",
+            "pulse",
+            "contact",
+            "skill",
+            "break",
+            "signature-0",
+            "signature-1",
+            "signature-2",
+            "signature-3",
+            "signature-4",
+            "signature-5",
+            "emitter-0",
+            "emitter-1",
+            "emitter-2",
+            "emitter-3",
+            "emitter-4",
+            "emitter-5",
+            "saber",
+            "parry",
+        ] {
+            let path = CString::new(
+                root.join(format!("audio/{n}.wav"))
+                    .to_string_lossy()
+                    .as_bytes(),
+            )
+            .unwrap();
+            let s = unsafe { r::LoadSound(path.as_ptr()) };
+            sounds.push(s)
+        }
+        let p = CString::new(root.join("audio/workshop.wav").to_string_lossy().as_bytes()).unwrap();
+        let mut m = unsafe { r::LoadMusicStream(p.as_ptr()) };
+        m.looping = true;
+        unsafe {
+            r::SetMusicVolume(m, 0.28);
+            r::PlayMusicStream(m)
+        }
+        music = Some(m)
+    }
+    let seed = (unsafe { r::GetRandomValue(1, 2147483646) }) as u64;
+    let args: Vec<_> = std::env::args().collect();
+    let bench = args
+        .iter()
+        .find_map(|s| s.strip_prefix("--bench=")?.parse::<usize>().ok())
+        .filter(|m| *m < 3);
+    let mut g = Game::new(
+        if bench.is_some() {
+            Default::default()
+        } else {
+            platform::load()
+        },
+        if bench.is_some() { 73 } else { seed },
+    );
+    if let Some(map) = bench {
+        g.duo = true;
+        g.map = map;
+        g.start();
+        g.dirty = false;
+    }
+    if args.iter().any(|s| s == "--playtest-s") {
+        g.debug_s_results();
+    }
+    #[allow(unused_mut)]
+    let mut app = Box::new(App {
+        g,
+        models: model::Models::new(&root),
+        ui: ui::Ui::load(&root),
+        input: Input::default(),
+        previous: 0,
+        prior_axis: (0, 0),
+        accum: 0.,
+        clock: 0.,
+        last_jump: -1.,
+        sounds,
+        music,
+        root,
+        baseline: std::env::args().any(|s| s == "--baseline"),
+        bench,
+        #[cfg(target_os = "emscripten")]
+        inspect: args.iter().any(|s| s == "--playtest"),
+        intervals: Vec::with_capacity(150),
+        presented: 0.,
+        pending: Cmd::default(),
+        frames: 0,
+    });
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        while !unsafe { r::WindowShouldClose() } && !app.g.exit {
+            app.frame()
+        }
+        if app.bench.is_none() {
+            let _ = platform::save(&app.g.garage);
+        }
+        drop(app);
+        unsafe {
+            r::CloseAudioDevice();
+            r::CloseWindow()
+        }
+    }
+    #[cfg(target_os = "emscripten")]
+    {
+        unsafe extern "C" {
+            fn emscripten_set_main_loop_arg(
+                cb: unsafe extern "C" fn(*mut std::ffi::c_void),
+                p: *mut std::ffi::c_void,
+                fps: i32,
+                simulate: i32,
+            );
+        }
+        unsafe extern "C" fn tick(ptr: *mut std::ffi::c_void) {
+            let a = unsafe { &mut *ptr.cast::<App>() };
+            if a.g.exit {
+                a.g.exit = false;
+                a.g.go(Page::Desk)
+            }
+            a.frame()
+        }
+        let ptr = Box::into_raw(app);
+        unsafe { emscripten_set_main_loop_arg(tick, ptr.cast(), 0, 1) }
+    }
+}

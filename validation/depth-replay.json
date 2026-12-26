@@ -1,0 +1,71 @@
+{
+  "resolution": [
+    640,
+    480
+  ],
+  "measurement": "WebGL test: binary16 rounding of clip z and w for mediump 3D draws; same-pose pixel differences against unrounded draws, max RGB-channel threshold 24/255. Not handheld display measurements.",
+  "baseline": [
+    {
+      "scene": "workshop",
+      "positions": 25,
+      "meanWrongPixels": 805,
+      "peakWrong": 925,
+      "unstablePixelTransitions": 33149,
+      "mediumDraws": 400,
+      "highDraws": 0
+    },
+    {
+      "scene": "harbor",
+      "positions": 25,
+      "meanWrongPixels": 8399,
+      "peakWrong": 15822,
+      "unstablePixelTransitions": 82001,
+      "mediumDraws": 2050,
+      "highDraws": 0
+    },
+    {
+      "scene": "orbit",
+      "positions": 25,
+      "meanWrongPixels": 47260,
+      "peakWrong": 56111,
+      "unstablePixelTransitions": 70334,
+      "mediumDraws": 2250,
+      "highDraws": 0
+    }
+  ],
+  "current": [
+    {
+      "scene": "workshop",
+      "positions": 25,
+      "meanWrongPixels": 0,
+      "peakWrong": 0,
+      "unstablePixelTransitions": 0,
+      "mediumDraws": 0,
+      "highDraws": 500
+    },
+    {
+      "scene": "harbor",
+      "positions": 25,
+      "meanWrongPixels": 0,
+      "peakWrong": 0,
+      "unstablePixelTransitions": 0,
+      "mediumDraws": 0,
+      "highDraws": 2100
+    },
+    {
+      "scene": "orbit",
+      "positions": 25,
+      "meanWrongPixels": 0,
+      "peakWrong": 0,
+      "unstablePixelTransitions": 0,
+      "mediumDraws": 0,
+      "highDraws": 2050
+    }
+  ],
+  "overlapping_deck_area": {
+    "before": 0.42,
+    "after": 0,
+    "covered_area": 90.380001
+  },
+  "r36s_direct_package_sha256": "bf9fd88303105c6ac87555bc88cdf7dd150a2225f3efbbe6611ac5f51ada6c06"
+}

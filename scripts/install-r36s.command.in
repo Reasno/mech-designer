@@ -1,0 +1,67 @@
+#!/bin/bash
+# Run on the Mac from the folder containing the handheld package.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+pkg=Mech-Designer-R36S-0.1.0.gzl
+sha=@PACKAGE_SHA256@
+host=${GIZLET_SSH_HOST:-}
+if [[ -z "$host" ]]; then read -r -p '请输入掌机的 IP 或 .local 主机名：' host; fi
+[[ "$host" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || { printf '主机名无效。\n' >&2; exit 1; }
+device="root@$host"
+appid=com.reasno.mech-designer
+die() { printf '%s\n' "$*" >&2; exit 1; }
+[[ -f "$pkg" ]] || die "请将安装器与 $pkg 放在同一目录。"
+printf '%s  %s\n' "$sha" "$pkg" | /usr/bin/shasum -a 256 -c -
+work=$(mktemp -d /tmp/mech-install.XXXXXXXX)
+sock="$work/ssh"
+remote=
+logged_in=
+run() { /usr/bin/ssh -T -S "$sock" -o BatchMode=yes -o StrictHostKeyChecking=yes "$device" "$@"; }
+cleanup() {
+    if [[ -n "$logged_in" ]]; then
+        if [[ "$remote" =~ ^/tmp/mech-install\.[a-zA-Z0-9]+$ ]]; then
+            run "rm -f '$remote/app.gzl' '$remote/verify.log'; rmdir '$remote'" >/dev/null 2>&1 || :
+        fi
+        /usr/bin/ssh -S "$sock" -O exit "$device" >/dev/null 2>&1 || :
+    fi
+    rm -f "$work/before" "$work/after" "$work/verified"
+    rmdir "$work" 2>/dev/null || :
+}
+trap cleanup EXIT
+printf '正在连接 %s；如有提示，请在终端输入掌机密码。\n' "$device"
+/usr/bin/ssh -M -S "$sock" -o ControlPersist=180 -o ConnectTimeout=8 -o StrictHostKeyChecking=yes -fN "$device"
+logged_in=1
+run 'test "$(uname -m)" = aarch64 && command -v gizlet >/dev/null && test -d /data/profiles' || die '设备架构或 Gizlet 环境不匹配，未安装。'
+remote=$(run 'umask 077; mktemp -d /tmp/mech-install.XXXXXXXX')
+[[ "$remote" =~ ^/tmp/mech-install\.[a-zA-Z0-9]+$ ]] || die '未能建立设备临时目录。'
+
+# Relative names keep backups portable and cover every profile, including the previous save.
+savecmd='set -e; cd /data/profiles; for p in */apps/com.reasno.mech-designer/designs.json */apps/com.reasno.mech-designer/designs.backup.json; do if test -f "$p"; then sha256sum "$p"; fi; done'
+run "$savecmd" > "$work/before"
+if [[ -s "$work/before" ]]; then
+    backups="$HOME/Library/Application Support/Gizlet/Backups/$host/$appid"
+    mkdir -p "$backups"
+    backup=$(mktemp -d "$backups/$(date +%Y%m%d-%H%M%S).XXXXXX")
+    run 'set -e; cd /data/profiles; set --; for p in */apps/com.reasno.mech-designer/designs.json */apps/com.reasno.mech-designer/designs.backup.json; do if test -f "$p"; then set -- "$@" "$p"; fi; done; test "$#" -gt 0; tar -cf - "$@"' > "$backup/saves.tar"
+    while IFS= read -r line; do
+        digest=${line%% *}; name=${line#*  }
+        actual=$(/usr/bin/tar -xOf "$backup/saves.tar" "$name" | /usr/bin/shasum -a 256); actual=${actual%% *}
+        [[ "$actual" = "$digest" ]] || die '备份校验失败，未安装。'
+    done < "$work/before"
+    cp "$work/before" "$backup/SHA256SUMS.txt"
+    printf '已备份并校验存档：%s\n' "$backup"
+else
+    printf '未发现已有机库存档。\n'
+fi
+run "cat > '$remote/app.gzl'" < "$pkg"
+run "cd '$remote' && printf '%s  app.gzl\n' '$sha' | sha256sum -c -"
+run "gizlet install '$remote/app.gzl'" || die '掌机安装器未报告成功；若游戏正在运行，请先保存退出，再运行本安装器。'
+installed="/data/device/packages/apps/$appid"
+if ! /usr/bin/unzip -p "$pkg" CHECKSUMS | run "cd '$installed' && sha256sum -c - > '$remote/verify.log' && test -x bin/mech-designer"; then
+    run "tail -10 '$remote/verify.log'" || :
+    die '安装后的文件未通过校验。'
+fi
+run "$savecmd" > "$work/after"
+cmp -s "$work/before" "$work/after" || die '安装前后的存档清单或内容不同，请检查备份。'
+printf '安装成功：《机甲设计师》。程序和全部资源已核对，存档与安装前一致。请从掌机「游戏」打开。\n'

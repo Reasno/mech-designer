@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+import os,sys,re,json
+if sys.argv[1:2]==['env']:
+    text=sys.stdin.read()
+    try: print(json.loads(text)[sys.argv[2]])
+    except json.JSONDecodeError: print(json.loads(re.search(r'\.'+sys.argv[2]+r'\s*=\s*("[^"]+")',text)[1]))
+else:
+    argv=[('-lunwind' if a=='-lgcc_s' else a) for a in sys.argv[1:] if not a.startswith('--target=') and a not in ('-Wl,--fix-cortex-a53-843419','-Wl,-O1')]
+    os.execvp(os.environ['ZIG'],[os.environ['ZIG'],'cc','-target','aarch64-linux-gnu.2.36','-Wl,--allow-shlib-undefined',*argv])

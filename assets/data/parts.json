@@ -1,0 +1,346 @@
+{
+  "slots": [
+    [
+      {
+        "id": "core0",
+        "name": "燕胸舱",
+        "cost": 300,
+        "hp": 470,
+        "armor": 2,
+        "turn": 260
+      },
+      {
+        "id": "core1",
+        "name": "弧壳舱",
+        "cost": 350,
+        "hp": 525,
+        "armor": 4,
+        "turn": 245
+      },
+      {
+        "id": "core2",
+        "name": "平衡舱",
+        "cost": 400,
+        "hp": 565,
+        "armor": 6,
+        "turn": 230
+      },
+      {
+        "id": "core3",
+        "name": "厚肩舱",
+        "cost": 450,
+        "hp": 610,
+        "armor": 8,
+        "turn": 215
+      },
+      {
+        "id": "core4",
+        "name": "脊盾舱",
+        "cost": 500,
+        "hp": 645,
+        "armor": 10,
+        "turn": 200
+      },
+      {
+        "id": "core5",
+        "name": "堡垒舱",
+        "cost": 600,
+        "hp": 710,
+        "armor": 13,
+        "turn": 175
+      }
+    ],
+    [
+      {
+        "id": "base0",
+        "name": "滑靴",
+        "cost": 300,
+        "speed": 4.8,
+        "step": 1.3,
+        "landing": 0.24,
+        "accel": 22
+      },
+      {
+        "id": "base1",
+        "name": "滚轮足",
+        "cost": 350,
+        "speed": 5.5,
+        "step": 1.15,
+        "landing": 0.32,
+        "accel": 15
+      },
+      {
+        "id": "base2",
+        "name": "标准双足",
+        "cost": 400,
+        "speed": 4.6,
+        "step": 1.45,
+        "landing": 0.22,
+        "accel": 25
+      },
+      {
+        "id": "base3",
+        "name": "反关节",
+        "cost": 450,
+        "speed": 5,
+        "step": 1.85,
+        "landing": 0.29,
+        "accel": 24
+      },
+      {
+        "id": "base4",
+        "name": "宽履带",
+        "cost": 500,
+        "speed": 3.7,
+        "step": 0.9,
+        "landing": 0.18,
+        "accel": 18
+      },
+      {
+        "id": "base5",
+        "name": "四点悬浮",
+        "cost": 600,
+        "speed": 4.7,
+        "step": 1.65,
+        "landing": 0.26,
+        "accel": 16
+      }
+    ],
+    [
+      {
+        "id": "drive0",
+        "name": "短焰芯",
+        "cost": 300,
+        "tank": 90,
+        "charge": 48,
+        "dash": 8.4,
+        "rise_cost": 26
+      },
+      {
+        "id": "drive1",
+        "name": "快充芯",
+        "cost": 350,
+        "tank": 80,
+        "charge": 68,
+        "dash": 8,
+        "rise_cost": 28
+      },
+      {
+        "id": "drive2",
+        "name": "矢量芯",
+        "cost": 400,
+        "tank": 100,
+        "charge": 52,
+        "dash": 9.3,
+        "rise_cost": 25
+      },
+      {
+        "id": "drive3",
+        "name": "升力芯",
+        "cost": 450,
+        "tank": 95,
+        "charge": 48,
+        "dash": 8.1,
+        "rise_cost": 18
+      },
+      {
+        "id": "drive4",
+        "name": "双脉冲芯",
+        "cost": 500,
+        "tank": 105,
+        "charge": 44,
+        "dash": 10.5,
+        "rise_cost": 27
+      },
+      {
+        "id": "drive5",
+        "name": "长航环",
+        "cost": 600,
+        "tank": 130,
+        "charge": 40,
+        "dash": 9,
+        "rise_cost": 23
+      }
+    ],
+    [
+      {
+        "id": "arm0",
+        "windup": 0.0,
+        "contact_width": 0.33,
+        "name": "点光笔",
+        "cost": 300,
+        "damage": 56,
+        "cooldown": 0.44,
+        "sub_damage": 98,
+        "sub_cd": 1.8,
+        "range": 14,
+        "main": "点射",
+        "alt": "蓄发"
+      },
+      {
+        "id": "arm1",
+        "windup": 0.0,
+        "contact_width": 0.33,
+        "name": "节拍铳",
+        "cost": 350,
+        "damage": 66,
+        "cooldown": 0.56,
+        "sub_damage": 72,
+        "sub_cd": 1.35,
+        "range": 12,
+        "main": "短连射",
+        "alt": "扇射"
+      },
+      {
+        "id": "arm2",
+        "windup": 0.0,
+        "contact_width": 0.43,
+        "name": "弧弹盘",
+        "cost": 400,
+        "damage": 78,
+        "cooldown": 0.7,
+        "sub_damage": 88,
+        "sub_cd": 1.65,
+        "range": 13,
+        "main": "弧射",
+        "alt": "反弹"
+      },
+      {
+        "id": "arm3",
+        "windup": 0.05,
+        "contact_width": 0.33,
+        "name": "折光尺",
+        "cost": 450,
+        "damage": 92,
+        "cooldown": 0.9,
+        "sub_damage": 105,
+        "sub_cd": 2.1,
+        "range": 19,
+        "main": "直束",
+        "alt": "扫束"
+      },
+      {
+        "id": "arm4",
+        "windup": 0.0,
+        "contact_width": 0.33,
+        "name": "回旋标",
+        "cost": 500,
+        "damage": 84,
+        "cooldown": 0.82,
+        "sub_damage": 90,
+        "sub_cd": 1.9,
+        "range": 11,
+        "main": "往返",
+        "alt": "滞留"
+      },
+      {
+        "id": "arm5",
+        "windup": 0.0,
+        "contact_width": 0.33,
+        "name": "星簇匣",
+        "cost": 600,
+        "damage": 102,
+        "cooldown": 1,
+        "sub_damage": 110,
+        "sub_cd": 2.4,
+        "range": 15,
+        "main": "分束",
+        "alt": "延发"
+      }
+    ],
+    [
+      {
+        "id": "kit0",
+        "name": "铜弦扇扫",
+        "cost": 300,
+        "cooldown": 10,
+        "effect": "正面扇扫，截断飞弹",
+        "windup": 0.24,
+        "range": 3.6,
+        "power": 135
+      },
+      {
+        "id": "kit1",
+        "name": "纸燕分光",
+        "cost": 350,
+        "cooldown": 11,
+        "effect": "放出三只纸燕，切断追踪",
+        "windup": 0.28,
+        "range": 13,
+        "power": 114
+      },
+      {
+        "id": "kit2",
+        "name": "折尺贯光",
+        "cost": 400,
+        "cooldown": 13,
+        "effect": "沿标线贯穿，掩体可挡",
+        "windup": 0.52,
+        "range": 15,
+        "power": 138
+      },
+      {
+        "id": "kit3",
+        "name": "天星落印",
+        "cost": 450,
+        "cooldown": 12,
+        "effect": "标记落点，击中圈内敌机",
+        "windup": 0.7,
+        "range": 12,
+        "power": 148
+      },
+      {
+        "id": "kit4",
+        "name": "珐琅穹顶",
+        "cost": 500,
+        "cooldown": 14,
+        "effect": "为邻近友机各加护盾",
+        "windup": 0.22,
+        "range": 3,
+        "power": 155
+      },
+      {
+        "id": "kit5",
+        "name": "飞轮超频",
+        "cost": 600,
+        "cooldown": 15,
+        "effect": "回充喷射，主副射加速",
+        "windup": 0.26,
+        "range": 0,
+        "power": 45
+      }
+    ]
+  ],
+  "presets": [
+    {
+      "name": "纸燕",
+      "parts": [
+        0,
+        3,
+        1,
+        2,
+        1
+      ]
+    },
+    {
+      "name": "铜尺",
+      "parts": [
+        2,
+        2,
+        2,
+        3,
+        2
+      ]
+    },
+    {
+      "name": "方堡",
+      "parts": [
+        5,
+        4,
+        3,
+        5,
+        4
+      ]
+    }
+  ]
+}

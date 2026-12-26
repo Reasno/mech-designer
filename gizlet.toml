@@ -1,0 +1,69 @@
+id = "com.reasno.mech-designer"
+name = "Mech Designer"
+version = "0.1.0"
+kind = "app"
+category = "game"
+subcategories = ["action","simulation"]
+platform = "native"
+runtime = 1
+description = "Build a tabletop robot from 24 interchangeable parts and six signature techniques and pilot it in solo and tag arena matches."
+color = "#213B40"
+icon = "store/icon.png"
+cover = "store/cover.jpg"
+screenshots = ["store/screenshots/workshop.png","store/screenshots/harbor.png","store/screenshots/orbit.png"]
+[names]
+zh-CN = "机甲设计师"
+[descriptions]
+zh-CN = "在桌上拼装、命名自己的机甲，带着新设计进入三座微缩竞技场。可单挑或与僚机组队。"
+[about]
+en="store/about.en.md"
+zh-CN="store/about.zh-CN.md"
+[[controls]]
+button="dpad"
+action="Move or navigate; right stick adjusts the view"
+actions={zh-CN="移动或选择；右摇杆调整视角"}
+[[controls]]
+button="a"
+action="Primary tool / confirm"
+actions={zh-CN="主武装／确认"}
+[[controls]]
+button="b"
+action="Jump, hold to rise, double-tap to boost / back"
+actions={zh-CN="跳起、长按升空、双按喷射／返回"}
+[[controls]]
+button="x"
+action="Melee / erase character"
+actions={zh-CN="近战／删除一个字符"}
+[[controls]]
+button="y"
+action="Switch target / roll a random design"
+actions={zh-CN="切换目标／随机机体"}
+[[controls]]
+button="l"
+action="L1 guard; L2 and a direction sidestep"
+actions={zh-CN="L1 正面格挡；L2 加方向侧步"}
+[[controls]]
+button="r"
+action="R1 secondary tool; R2 signature technique"
+actions={zh-CN="R1 副武装；R2 释放大招"}
+[[controls]]
+button="select"
+action="Awaken / open match setup at the workbench"
+actions={zh-CN="觉醒／工作台内打开对战准备"}
+[[controls]]
+button="start"
+action="Pause or resume / sortie / save name"
+actions={zh-CN="暂停或继续／出击／保存名称"}
+[[assets]]
+name="game"
+mount="assets"
+[[packages]]
+target="aarch64-unknown-linux-gnu"
+tier="lite"
+entry="bin/mech-designer"
+assets=["game"]
+[[packages]]
+target="wasm32-unknown-emscripten"
+tier="full"
+entry="index.html"
+assets=["game"]

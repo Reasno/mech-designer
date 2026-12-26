@@ -1,0 +1,344 @@
+{
+  "arm-0": {
+    "frames": 58,
+    "ticks": [
+      15,
+      129
+    ],
+    "target_hp": [
+      565,
+      420
+    ],
+    "releases": [
+      [
+        0,
+        false,
+        21
+      ],
+      [
+        0,
+        true,
+        80
+      ]
+    ],
+    "contacts": [
+      [
+        "Hit",
+        40
+      ],
+      [
+        "Hit",
+        99
+      ]
+    ],
+    "disc_states": []
+  },
+  "arm-1": {
+    "frames": 58,
+    "ticks": [
+      14,
+      128
+    ],
+    "target_hp": [
+      565,
+      503
+    ],
+    "releases": [
+      [
+        1,
+        false,
+        20
+      ],
+      [
+        1,
+        false,
+        24
+      ],
+      [
+        1,
+        false,
+        28
+      ],
+      [
+        1,
+        true,
+        59
+      ]
+    ],
+    "contacts": [
+      [
+        "Hit",
+        39
+      ],
+      [
+        "Hit",
+        43
+      ],
+      [
+        "Hit",
+        47
+      ],
+      [
+        "Hit",
+        78
+      ]
+    ],
+    "disc_states": []
+  },
+  "arm-2": {
+    "frames": 57,
+    "ticks": [
+      15,
+      127
+    ],
+    "target_hp": [
+      565,
+      409
+    ],
+    "releases": [
+      [
+        2,
+        false,
+        21
+      ],
+      [
+        2,
+        true,
+        59
+      ]
+    ],
+    "contacts": [
+      [
+        "Hit",
+        39
+      ],
+      [
+        "Hit",
+        77
+      ]
+    ],
+    "disc_states": []
+  },
+  "arm-3": {
+    "frames": 58,
+    "ticks": [
+      15,
+      129
+    ],
+    "target_hp": [
+      565,
+      399
+    ],
+    "releases": [
+      [
+        3,
+        false,
+        24
+      ],
+      [
+        3,
+        true,
+        63
+      ],
+      [
+        3,
+        true,
+        67
+      ],
+      [
+        3,
+        true,
+        71
+      ]
+    ],
+    "contacts": [
+      [
+        "Hit",
+        33
+      ],
+      [
+        "Hit",
+        72
+      ],
+      [
+        "Hit",
+        76
+      ],
+      [
+        "Hit",
+        80
+      ]
+    ],
+    "disc_states": []
+  },
+  "arm-4": {
+    "frames": 58,
+    "ticks": [
+      15,
+      129
+    ],
+    "target_hp": [
+      565,
+      401
+    ],
+    "releases": [
+      [
+        4,
+        false,
+        21
+      ],
+      [
+        4,
+        true,
+        60
+      ]
+    ],
+    "contacts": [
+      [
+        "Hit",
+        40
+      ],
+      [
+        "Hit",
+        79
+      ]
+    ],
+    "disc_states": [
+      "flight"
+    ]
+  },
+  "arm-5": {
+    "frames": 58,
+    "ticks": [
+      15,
+      129
+    ],
+    "target_hp": [
+      565,
+      393
+    ],
+    "releases": [
+      [
+        5,
+        false,
+        21
+      ],
+      [
+        5,
+        true,
+        60
+      ],
+      [
+        5,
+        true,
+        76
+      ]
+    ],
+    "contacts": [
+      [
+        "Hit",
+        40
+      ],
+      [
+        "Hit",
+        79
+      ],
+      [
+        "Hit",
+        95
+      ]
+    ],
+    "disc_states": []
+  },
+  "cut": {
+    "frames": 29,
+    "ticks": [
+      206,
+      262
+    ],
+    "target_hp": [
+      503,
+      384
+    ],
+    "releases": [],
+    "contacts": [
+      [
+        "Hit",
+        212
+      ],
+      [
+        "Hit",
+        235
+      ]
+    ],
+    "disc_states": []
+  },
+  "match": {
+    "frames": 68,
+    "ticks": [
+      53,
+      187
+    ],
+    "target_hp": [
+      565,
+      483
+    ],
+    "releases": [
+      [
+        2,
+        false,
+        57
+      ],
+      [
+        2,
+        false,
+        106
+      ],
+      [
+        2,
+        false,
+        161
+      ],
+      [
+        2,
+        true,
+        92
+      ]
+    ],
+    "contacts": [
+      [
+        "Block",
+        119
+      ],
+      [
+        "Hit",
+        167
+      ]
+    ],
+    "disc_states": []
+  },
+  "return": {
+    "frames": 49,
+    "ticks": [
+      253,
+      349
+    ],
+    "target_hp": [
+      401,
+      401
+    ],
+    "releases": [
+      [
+        4,
+        true,
+        254
+      ]
+    ],
+    "contacts": [],
+    "disc_states": [
+      "flight",
+      "hold",
+      "return"
+    ]
+  }
+}

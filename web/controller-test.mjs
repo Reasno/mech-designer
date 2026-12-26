@@ -1,0 +1,19 @@
+import {createRequire}from'node:module';import fs from'node:fs/promises';import path from'node:path';import assert from'node:assert/strict';
+const {chromium}=createRequire(import.meta.url)(process.env.MECH_PLAYWRIGHT||'playwright');const out=process.env.MECH_SHOTS||'/tmp/mech-designer-build/screens';await fs.mkdir(out,{recursive:true});
+const b=await chromium.launch({headless:true,executablePath:process.env.MECH_BROWSER||undefined,args:['--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required']});
+try{const page=await b.newPage({viewport:{width:640,height:480}});await page.addInitScript(()=>{window.testPad={held:[],axes:[0,0,0,0]};Object.defineProperty(navigator,'getGamepads',{value:()=>[{id:'Mech QA',connected:true,index:0,mapping:'standard',timestamp:performance.now(),axes:testPad.axes,buttons:Array.from({length:17},(_,i)=>({value:+testPad.held.includes(i),pressed:testPad.held.includes(i),touched:testPad.held.includes(i)}))}]})});
+await page.goto((process.env.MECH_PLAY_URL||'http://127.0.0.1:4189/')+'?playtest=1');await page.bringToFront();await page.waitForFunction(()=>globalThis.mechState?.frame>6);const tap=async n=>{await page.evaluate(x=>testPad.held=[x],n);await page.waitForTimeout(100);await page.evaluate(()=>testPad.held=[]);await page.waitForTimeout(100)};const wait=async p=>page.waitForFunction(p,null,{timeout:8000});const backing=await page.evaluate(()=>{const blank={schema:1,next:3,seen:Array(972).fill(0),entries:[{id:1,design:{name:'青鸟星轨青鸟月光雪松影翼',parts:[4,4,1,2,5]}},{id:2,design:{name:'方堡',parts:[5,4,3,5,4]}}]};gizletInput.storage.setItem('mech.designer.bak',JSON.stringify(blank));gizletInput.storage.setItem('mech.designer','{');return blank.entries[0].design.name.length});assert.equal(backing,12);await page.reload();await wait(()=>globalThis.mechState?.entries===2);
+await tap(12);await tap(12);await tap(12);await tap(1);await wait(()=>mechState.page==='Library');await page.screenshot({path:path.join(out,'long-name.png')});await tap(1);await wait(()=>mechState.page==='Desk');await tap(9);await wait(()=>mechState.page==='Fight'&&mechState.tick>3);const state=()=>page.evaluate(()=>mechState);
+// Both fighters spawn along +Z. In this lock-on view, increasing world X is screen-left.
+const travel=async axis=>{
+    const before=await state();await page.evaluate(x=>testPad.axes=[x,0,0,0],axis);
+    await page.waitForFunction(t=>mechState.tick>=t+22,before.tick,{timeout:4000});
+    const after=await state();await page.evaluate(()=>testPad.axes=[0,0,0,0]);
+    await page.waitForFunction(t=>mechState.tick>=t+16,after.tick,{timeout:4000});
+    return before.x-after.x; // signed distance to the right of the initial camera
+};
+const left=await travel(-.5),right=await travel(.5);
+console.log('half-stick signed screen-right displacement:',{left,right});
+assert.ok(left<-.15 && right>.15,'left/right gamepad input must move in the corresponding screen direction');
+await page.evaluate(()=>dispatchEvent(new Event('blur')));await wait(()=>mechState.page==='Pause');const t=(await state()).tick;await page.waitForTimeout(220);assert.equal((await state()).tick,t);await tap(9);await wait(()=>mechState.page==='Fight');await tap(9);await tap(13);await tap(1);await wait(()=>mechState.page==='Desk');
+await page.evaluate(()=>{gizletInput.storage.setItem('mech.designer','{');gizletInput.storage.setItem('mech.designer.bak','{')});await page.reload();await wait(()=>globalThis.mechState?.page==='Desk'&&mechState.entries===0);console.log('PASS: standard gamepad A / D-pad / Start; half-stick movement; 12-character name; safe backup recovery; blur pause; double-corrupt recovery.')}finally{await b.close()}

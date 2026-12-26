@@ -1,0 +1,78 @@
+name: Mech Designer dev release
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: store-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Build, audit and play both targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: gizlet/.github/.github/actions/version@latest
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cmake libclang-dev squashfs-tools
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-unknown-linux-gnu,wasm32-unknown-emscripten
+          cargo fetch --locked
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.15.2
+          use-cache: false
+      - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021
+        with:
+          version: 4.0.23
+      - name: Build and audit the game
+        run: |
+          curl -fLsS --retry 3 https://gizlet.io/assets/releases/v0.11.1/runtime/gizlet-runtime-1.sqfs -o "$RUNNER_TEMP/runtime.sqfs"
+          echo "96551cfb32032c8f12aaf97313cbcc264c6c8e46a534a754a6335eb756fa0070  $RUNNER_TEMP/runtime.sqfs" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/raylib"
+          unsquashfs -cat "$RUNNER_TEMP/runtime.sqfs" lib/libraylib.so.600 > "$RUNNER_TEMP/raylib/libraylib.so"
+          ./scripts/dev.sh test
+          GIZLET_RAYLIB_LIB="$RUNNER_TEMP/raylib" ./scripts/arm.sh
+          EMSCRIPTEN_ROOT="$(dirname "$(command -v emcc)")" ./scripts/web.sh
+          ./scripts/dev.sh package
+          python3 scripts/pack.py verify
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          python3 scripts/pack.py install-web
+      - name: Exercise the packaged input and weapons
+        run: |
+          npm ci --prefix web --ignore-scripts --no-audit
+          web/node_modules/.bin/playwright install --with-deps chromium
+          python3 -m http.server 4190 --bind 127.0.0.1 --directory dist/web > "$RUNNER_TEMP/game-http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          export MECH_PLAY_URL=http://127.0.0.1:4190/ MECH_SHOTS="$RUNNER_TEMP/screens"
+          curl -fsS --retry 5 --retry-connrefused "$MECH_PLAY_URL" -o /dev/null
+          node web/controller-test.mjs
+          node web/weapon-test.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gizlet-packages
+          path: |
+            dist/*.gzl
+            dist/*.gzla
+          if-no-files-found: error
+  release:
+    needs: package
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      id-token: write
+    uses: gizlet/.github/.github/workflows/store-channels.yml@latest

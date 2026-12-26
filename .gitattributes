@@ -1,0 +1,4 @@
+assets/fonts/*-OFL.txt -whitespace
+*.blend binary
+*.ttf binary
+*.bin binary

@@ -1,0 +1,214 @@
+{
+  "liveries": [
+    {
+      "id": "ivory",
+      "name": "试作象牙",
+      "rarity": "标配",
+      "pattern": "transfer",
+      "colors": [
+        "#eadfc8",
+        "#353d40",
+        "#b57b50",
+        "#68d4c3"
+      ],
+      "lacquer": "#c3b798",
+      "ink": "#627b70"
+    },
+    {
+      "id": "ember",
+      "name": "朱漆纸燕",
+      "rarity": "普通",
+      "pattern": "transfer",
+      "colors": [
+        "#d19a81",
+        "#3e3532",
+        "#ba704d",
+        "#81d6c2"
+      ],
+      "lacquer": "#9d483b",
+      "ink": "#f6e3bd"
+    },
+    {
+      "id": "abyss",
+      "name": "潮汐蓝印",
+      "rarity": "普通",
+      "pattern": "transfer",
+      "colors": [
+        "#849da9",
+        "#293d47",
+        "#b68660",
+        "#8bdbd2"
+      ],
+      "lacquer": "#345e71",
+      "ink": "#eae4cb"
+    },
+    {
+      "id": "jungle",
+      "name": "苔庭蕨影",
+      "rarity": "普通",
+      "pattern": "transfer",
+      "colors": [
+        "#a3b299",
+        "#34423d",
+        "#af8860",
+        "#a1dec4"
+      ],
+      "lacquer": "#506e5b",
+      "ink": "#e5dfb8"
+    },
+    {
+      "id": "dune",
+      "name": "沙丘行记",
+      "rarity": "普通",
+      "pattern": "transfer",
+      "colors": [
+        "#ddbd92",
+        "#484138",
+        "#a97649",
+        "#8bcebf"
+      ],
+      "lacquer": "#b4875c",
+      "ink": "#6b5141"
+    },
+    {
+      "id": "nightowl",
+      "name": "月相靛蓝",
+      "rarity": "稀有",
+      "pattern": "transfer",
+      "colors": [
+        "#716f8a",
+        "#303340",
+        "#bc9370",
+        "#b7d9cf"
+      ],
+      "lacquer": "#45445f",
+      "ink": "#e9d7b0"
+    },
+    {
+      "id": "glacier",
+      "name": "雪线测绘",
+      "rarity": "稀有",
+      "pattern": "transfer",
+      "colors": [
+        "#d9e2da",
+        "#445054",
+        "#b8815c",
+        "#71c4be"
+      ],
+      "lacquer": "#99b8ba",
+      "ink": "#4a7176"
+    },
+    {
+      "id": "brass",
+      "name": "铜版折扇",
+      "rarity": "稀有",
+      "pattern": "transfer",
+      "colors": [
+        "#b5956d",
+        "#443d36",
+        "#d1a570",
+        "#91c5ae"
+      ],
+      "lacquer": "#80674c",
+      "ink": "#f0ddaf"
+    },
+    {
+      "id": "sakura",
+      "name": "春枝粉釉",
+      "rarity": "稀有",
+      "pattern": "transfer",
+      "colors": [
+        "#e0beb5",
+        "#58484b",
+        "#b48466",
+        "#94d6c4"
+      ],
+      "lacquer": "#c49188",
+      "ink": "#875862"
+    },
+    {
+      "id": "graphite",
+      "name": "铅灰工号",
+      "rarity": "稀有",
+      "pattern": "transfer",
+      "colors": [
+        "#86928e",
+        "#2e3b3c",
+        "#bc7451",
+        "#82d7cf"
+      ],
+      "lacquer": "#516568",
+      "ink": "#e9c89d"
+    },
+    {
+      "id": "neon",
+      "name": "夜航星芒",
+      "rarity": "史诗",
+      "pattern": "transfer",
+      "colors": [
+        "#4e6671",
+        "#27343b",
+        "#b18767",
+        "#79ddd0"
+      ],
+      "lacquer": "#344c59",
+      "ink": "#e6c48c"
+    },
+    {
+      "id": "gold",
+      "name": "桂冠金章",
+      "rarity": "史诗",
+      "pattern": "transfer",
+      "colors": [
+        "#d7bf86",
+        "#413e37",
+        "#ba8a50",
+        "#a8d8c1"
+      ],
+      "lacquer": "#9c8050",
+      "ink": "#665c43"
+    },
+    {
+      "id": "magma",
+      "name": "烟窑赤陶",
+      "rarity": "史诗",
+      "pattern": "transfer",
+      "colors": [
+        "#b77e65",
+        "#403635",
+        "#bc8962",
+        "#edb885"
+      ],
+      "lacquer": "#825448",
+      "ink": "#e9c8a0"
+    },
+    {
+      "id": "silverwolf",
+      "name": "银杉拓印",
+      "rarity": "史诗",
+      "pattern": "transfer",
+      "colors": [
+        "#c5d1c8",
+        "#394545",
+        "#b08c69",
+        "#89d0c5"
+      ],
+      "lacquer": "#91a7a0",
+      "ink": "#4c6b64"
+    },
+    {
+      "id": "celadon",
+      "name": "天青云纹",
+      "rarity": "传奇",
+      "pattern": "transfer",
+      "colors": [
+        "#a9cbc1",
+        "#354848",
+        "#b89368",
+        "#78d9cc"
+      ],
+      "lacquer": "#74a59c",
+      "ink": "#f4e6ca"
+    }
+  ]
+}
