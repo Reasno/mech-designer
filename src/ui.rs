@@ -1,10 +1,12 @@
 use crate::model::color;
 mod instruments;
+mod workbench;
 use mech_designer::{
     arena,
-    flow::{Game, KB_BOTTOM, KB_BOTTOM_START, KB_ROWS, KbKey, NAME_LIMIT, Page},
+    flow::{Game, KB_BOTTOM, KB_BOTTOM_START, KB_ROWS, KbKey, MatchMode, NAME_LIMIT, Page},
     parts::{DB, LIVERIES, SLOTS, hex_color},
     sim::{Outcome, score},
+    tutorial::{self, Lesson},
 };
 use raylib_sys as r;
 use std::{ffi::CString, path::Path};
@@ -29,6 +31,7 @@ pub struct Ui {
     instruments: r::Texture2D,
     posters:r::Texture2D,
     pub size: (i32, i32),
+    bench_selection: std::cell::Cell<(Page, usize, f32)>,
 }
 impl Ui {
     pub fn load(root: &Path) -> Self {
@@ -84,6 +87,7 @@ impl Ui {
             instruments: crate::model::texture(&root.join("textures/combat-instruments.png")),
             posters:crate::model::texture(&root.join("textures/league-posters.png")),
             size: (w, h),
+            bench_selection: std::cell::Cell::new((Page::Desk, usize::MAX, 0.)),
         }
     }
     pub fn rect(&self, x: i32, y: i32, w: i32, h: i32, c: u32) {
@@ -221,138 +225,13 @@ impl Ui {
         let ty = y + (h - glyph) / 2;
         self.txt(tx, ty, label, 1, color);
     }
-    pub fn draw(&self, g: &Game) {
+    pub fn draw(&self, g: &Game, now: f32) {
         let d = g.preview();
+        if !matches!(g.page, Page::Desk | Page::Parts) && self.bench_selection.get().0 != g.page {
+            self.bench_selection.set((g.page, 0, now));
+        }
         match g.page {
-            Page::Desk => {
-                self.band("机甲设计师", "模型制作工作台");
-                self.rect(0, 56, 250, 388, INK);
-                self.txt(12, 65, "部件 / 模型库", 0, DIM);
-                let menu = ["命名与保存", "我的机库", "装配图鉴", "选择对战"];
-                for i in 0..10 {
-                    let label = if i < 5 {
-                        format!("{}  {}", SLOTS[i], g.designer.p(i).name)
-                    } else if i == 5 {
-                        format!("外观涂装  {}", LIVERIES[g.designer.livery as usize].name)
-                    } else {
-                        menu[i - 6].to_string()
-                    };
-                    self.line(8, 88 + i as i32 * 35, 235, &label, g.row == i)
-                }
-                self.rect(257, 354, 376, 84, INK);
-                self.rect(257, 354, 4, 84, BRASS);
-                self.txt(268, 358, &d.name, 3, PAPER);
-                self.txt(
-                    269,
-                    391,
-                    &format!("COST {}   耐久 {}", d.cost(), d.p(0).n("hp")),
-                    2,
-                    MINT,
-                );
-                self.txt(
-                    269,
-                    418,
-                    &format!("涂装  {}", LIVERIES[d.livery as usize].name),
-                    0,
-                    BRASS,
-                );
-                self.foot(if g.message.is_empty() {
-                    "A 选择   Y 随机   L/R 转台   START 试战"
-                } else {
-                    &g.message
-                })
-            }
-            Page::Parts => {
-                self.band(
-                    SLOTS[g.slot],
-                    if g.slot == 4 {
-                        "战技工坊"
-                    } else {
-                        "部件工坊"
-                    },
-                );
-                self.rect(0, 56, 235, 388, INK);
-                for i in 0..6 {
-                    let p = &DB.slots[g.slot][i];
-                    self.line(
-                        8,
-                        80 + i as i32 * 48,
-                        219,
-                        &format!("{}  {}", p.name, p.cost),
-                        i == g.candidate,
-                    )
-                }
-                self.rect(241, 303, 394, 138, INK);
-                self.txt(
-                    251,
-                    311,
-                    &format!(
-                        "{}   COST {:+}",
-                        d.p(g.slot).name,
-                        d.cost() - g.designer.cost()
-                    ),
-                    2,
-                    MINT,
-                );
-                let p = d.p(g.slot);
-                let (a, b) = match g.slot {
-                    0 => (
-                        format!("耐久 {}   装甲 {}%", p.n("hp"), p.n("armor")),
-                        format!("转向 {} 度/秒", p.n("turn")),
-                    ),
-                    1 => (
-                        format!("地速 {:.1}   侧步 {:.2}H", p.n("speed"), p.n("step")),
-                        format!("落地恢复 {:.2} 秒", p.n("landing")),
-                    ),
-                    2 => (
-                        format!("喷射槽 {}   回充 {}/秒", p.n("tank"), p.n("charge")),
-                        format!(
-                            "升空 {:.1} 秒   冲刺 {:.1}H/秒",
-                            p.n("tank") / p.n("rise_cost"),
-                            p.n("dash")
-                        ),
-                    ),
-                    3 => (
-                        format!(
-                            "{}  威力 {} / {:.2} 秒",
-                            p.txt("main"),
-                            p.n("damage"),
-                            p.n("cooldown")
-                        ),
-                        format!(
-                            "{}  威力 {} / {:.2} 秒",
-                            p.txt("alt"),
-                            p.n("sub_damage"),
-                            p.n("sub_cd")
-                        ),
-                    ),
-                    _ => (
-                        p.txt("effect").to_string(),
-                        format!("再次使用需 {:.1} 秒", p.n("cooldown")),
-                    ),
-                };
-                self.txt(251, 344, &a, 1, PAPER);
-                self.txt(251, 374, &b, 1, PAPER);
-                self.txt(
-                    251,
-                    404,
-                    &format!("击坠消耗 {} 队伍战力", d.cost()),
-                    0,
-                    BRASS,
-                );
-                if g.slot == 4 {
-                    self.rect(246, 255, 230, 42, DEEP);
-                    self.mark(g.candidate, 252, 258, 34, 0xe8c292);
-                    self.txt(294, 265, "R2  释放大招", 2, INK);
-                }
-                self.foot(if g.slot == 4 {
-                    "上下 选招   Y 试招   A 配备   B 取消"
-                } else if g.slot==3 {
-                    "上下 选武装   Y 试射   A 装上   B 取消"
-                } else {
-                    "上下 预览部件   A 装上   B 取消"
-                })
-            }
+            Page::Desk | Page::Parts => self.draw_workbench(g, &d, now),
             Page::Paint => {
                 let id = g.paint;
                 let livery = &LIVERIES[id];
@@ -598,22 +477,35 @@ impl Ui {
             Page::Brief => {
                 self.band("对战准备", "桌面竞技联赛");
                 self.rect(0, 56, 640, 388, INK);
-                self.blit(self.posters,[0.,g.map as f32*110.,704.,110.],[0.,56.,640.,86.],0xffffff);
+                let tutorial = g.mode == MatchMode::Tutorial;
+                let practice = g.mode == MatchMode::Training;
+                let spectator = g.mode == MatchMode::Spectate;
+                let map = if tutorial { tutorial::MAP } else { g.map };
+                self.blit(self.posters,[0.,map as f32*110.,704.,110.],[0.,56.,640.,86.],0xffffff);
                 self.rect(13,99,198,35,DEEP);
                 self.rect(13,99,4,35,0xd1a274);
-                self.txt(22,103,&format!("0{}  {}",g.map+1,arena::NAMES[g.map]),2,INK);
+                self.txt(22,103,&format!("0{}  {}",map+1,arena::NAMES[map]),2,INK);
                 let slots = g.active_slots();
                 self.line(
                     22,
                     147,
                     596,
-                    if g.duo {
-                        "赛制       2v2  双机协作"
-                    } else {
-                        "赛制       1v1  单机对决"
+                    match g.mode {
+                        MatchMode::Tutorial => "赛制       教学模式",
+                        MatchMode::Training => "赛制       训练模式",
+                        MatchMode::Duel => "赛制       1v1  单机对决",
+                        MatchMode::Duo => "赛制       2v2  双机协作",
+                        MatchMode::Spectate => "赛制       旁观模式  AI 2v2",
                     },
                     g.row == 0,
                 );
+                if tutorial {
+                    self.line(22, 182, 596, "开始教学", g.row == 1);
+                    self.txt(25, 239, &format!("驾驶{}，跟着提示逐项练习。", DB.presets[0].name), 2, PAPER);
+                    self.txt(25, 274, "两台靶机保持静止，无限时。", 1, DIM);
+                    self.foot("左右 切换赛制   START 开始教学   B 返回");
+                    return;
+                }
                 self.line(
                     22,
                     182,
@@ -622,7 +514,11 @@ impl Ui {
                     g.row == 1,
                 );
                 for (n, &i) in slots.iter().enumerate() {
-                    let who = ["亲驾", "僚机", "对手一", "对手二"][i];
+                    let who = if spectator {
+                        ["青方甲", "青方乙", "赤方甲", "赤方乙"][i]
+                    } else {
+                        ["亲驾", "僚机", "对手一", "对手二"][i]
+                    };
                     let d = &g.lineup[i];
                     self.line(
                         22,
@@ -638,22 +534,69 @@ impl Ui {
                         g.row == n + 2,
                     )
                 }
-                self.line(22, 362, 596, "出击", g.row == 2 + slots.len());
-                self.txt(25, 398, "队伍战力 6,000   限时 180 秒", 1, BRASS);
-                self.foot("左右 切换   Y 抽取机体   START 出击   B 返回")
-            }
-            Page::Fight | Page::Pause => {
-                self.combat_hud(g);
-                if g.page == Page::Pause {
-                    self.rect(139, 122, 362, 230, INK);
-                    self.centered(320, 135, "暂停", 4, PAPER);
-                    for (i, n) in ["继续对战", "返回工作台", "保存并退出"].iter().enumerate()
-                    {
-                        self.line(158, 188 + i as i32 * 46, 324, n, g.row == i)
-                    }
+                self.line(
+                    22,
+                    362,
+                    596,
+                    if practice {
+                        "开始训练"
+                    } else if spectator {
+                        "开始观战"
+                    } else {
+                        "出击"
+                    },
+                    g.row == 2 + slots.len(),
+                );
+                if practice {
+                    self.txt(25, 398, "两台对手静止不动，不会还手或被击坠，无限时。", 1, BRASS);
+                    self.foot("左右 切换   Y 抽取机体   START 开始训练   B 返回")
+                } else if spectator {
+                    self.txt(25, 398, "四台机体全部由 AI 驾驶；Y 切换观战对象，右摇杆转动镜头。", 1, BRASS);
+                    self.foot("左右 切换   Y 抽取机体   START 开始观战   B 返回")
+                } else {
+                    self.txt(25, 398, "队伍战力 6,000   限时 180 秒", 1, BRASS);
+                    self.foot("左右 切换   Y 抽取机体   START 出击   B 返回")
                 }
             }
-            Page::Results => {
+            Page::Fight | Page::Pause | Page::TrainingComplete => {
+                self.combat_hud(g);
+                if g.page == Page::TrainingComplete {
+                    self.rect(139, 136, 362, 200, INK);
+                    self.rect(139, 136, 362, 4, BRASS);
+                    self.centered(320, 160, "教学完成", 4, PAPER);
+                    self.centered(320, 220, "已完成全部操作练习", 1, DIM);
+                    self.centered(320, 280, "A 返回对战准备    Y 重新教学", 1, PAPER);
+                } else if g.page == Page::Pause {
+                    self.rect(139, 122, 362, 230, INK);
+                    self.centered(320, 135, "暂停", 4, PAPER);
+                    let options = if g.tutorial.is_some() {
+                        ["继续教学", "返回对战准备", "保存并退出"]
+                    } else if g.mode == MatchMode::Spectate {
+                        ["继续观战", "调整阵容", "保存并退出"]
+                    } else {
+                        ["继续对战", "返回工作台", "保存并退出"]
+                    };
+                    for (i, n) in options.iter().enumerate() {
+                        self.line(158, 188 + i as i32 * 46, 324, n, g.row == i)
+                    }
+                } else if let Some(tutorial) = &g.tutorial {
+                    let lesson = tutorial.lesson;
+                    let (title, prompt) = lesson.prompt();
+                    self.rect(83, 66, 474, 86, DEEP);
+                    self.rect(83, 66, 4, 86, BRASS);
+                    self.txt(
+                        97,
+                        73,
+                        &format!("{:02}/{:02}  {}", lesson.number(), Lesson::ALL.len(), title),
+                        2,
+                        INK,
+                    );
+                    self.txt(97, 103, prompt, 0, INK);
+                    self.txt(97, 126, &format!("键盘  {}", lesson.keyboard()), 0, 0xc5d6c7);
+                }
+            }
+            Page::Results | Page::ConfirmRematch => {
+                let confirming = g.page == Page::ConfirmRematch;
                 let b = g.battle.as_ref().unwrap();
                 let m = &b.bots[0];
                 let end = b.outcome.unwrap();
@@ -665,46 +608,98 @@ impl Ui {
                     m.spent,
                     b.bots.len() == 4,
                 );
-                self.band("本场鉴定", "桌面竞技联赛");
+                let spectator = g.mode == MatchMode::Spectate;
+                self.band(
+                    if spectator { "观战结算" } else { "本场鉴定" },
+                    "桌面竞技联赛",
+                );
                 self.rect(0, 56, 258, 388, INK);
-                self.rect(14, 68, 229, 87, DEEP);
-                self.centered(53, 77, &grade.rank.to_string(), 5, 0xedc394);
-                self.txt(
-                    89,
-                    75,
-                    match end {
-                        Outcome::Winner(0) => "我方胜利",
-                        Outcome::Draw => "平局",
-                        _ => "我方落败",
-                    },
-                    3,
-                    INK,
-                );
-                self.txt(90, 116, &format!("鉴定  {} 分", grade.total), 0, 0xc7d5c3);
-                for (i, (label, n, max)) in [
-                    ("团队结果", grade.result, 35),
-                    ("有效贡献", grade.impact, 45),
-                    ("战损控制", grade.economy, 20),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let y = 165 + i as i32 * 34;
-                    self.txt(18, y, label, 0, PAPER);
-                    self.txt(136, y, &format!("{} / {}", n, max), 0, MINT);
-                    self.rect(18, y + 24, 217, 2, RULE);
-                    self.rect(18, y + 24, 217 * (*n as i32) / (*max as i32), 2, BRASS);
+                if spectator {
+                    let mut jade_kills = 0;
+                    let mut peach_kills = 0;
+                    for u in &b.bots {
+                        if u.team == 0 {
+                            jade_kills += u.kills;
+                        } else {
+                            peach_kills += u.kills;
+                        }
+                    }
+                    self.rect(14, 68, 229, 87, DEEP);
+                    let verdict = match end {
+                        Outcome::Winner(0) => "青方胜利",
+                        Outcome::Winner(1) => "赤方胜利",
+                        _ => "平局",
+                    };
+                    let verdict_col = match end {
+                        Outcome::Winner(1) => 0xe4b47d,
+                        _ => 0x8de3cd,
+                    };
+                    self.centered(129, 84, verdict, 4, verdict_col);
+                    self.txt(88, 126, "AI 2v2 观战结束", 0, 0xc7d5c3);
+                    for (i, (label, value)) in [
+                        ("青方击坠", jade_kills.to_string()),
+                        ("赤方击坠", peach_kills.to_string()),
+                        ("剩余战力", format!("{} : {}", b.bank[0], b.bank[1])),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        let y = 170 + i as i32 * 40;
+                        self.txt(18, y, label, 0, PAPER);
+                        self.txt(136, y, value, 0, MINT);
+                        self.rect(18, y + 24, 217, 2, RULE);
+                    }
+                    self.txt(16, 291, "观战模式不发放涂装奖励", 0, DIM);
+                } else {
+                    self.rect(14, 68, 229, 87, DEEP);
+                    self.centered(53, 77, &grade.rank.to_string(), 5, 0xedc394);
+                    self.txt(
+                        89,
+                        75,
+                        match end {
+                            Outcome::Winner(0) => "我方胜利",
+                            Outcome::Draw => "平局",
+                            _ => "我方落败",
+                        },
+                        3,
+                        INK,
+                    );
+                    self.txt(90, 116, &format!("鉴定  {} 分", grade.total), 0, 0xc7d5c3);
+                    for (i, (label, n, max)) in [
+                        ("团队结果", grade.result, 35),
+                        ("有效贡献", grade.impact, 45),
+                        ("战损控制", grade.economy, 20),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        let y = 165 + i as i32 * 34;
+                        self.txt(18, y, label, 0, PAPER);
+                        self.txt(136, y, &format!("{} / {}", n, max), 0, MINT);
+                        self.rect(18, y + 24, 217, 2, RULE);
+                        self.rect(18, y + 24, 217 * (*n as i32) / (*max as i32), 2, BRASS);
+                    }
+                    self.txt(
+                        16,
+                        267,
+                        &format!("击坠 {}  支援 {}", m.kills, m.supports),
+                        0,
+                        DIM,
+                    );
+                    self.txt(16, 291, &format!("战损 {}", m.spent), 0, DIM);
                 }
-                self.txt(
-                    16,
-                    267,
-                    &format!("击坠 {}  支援 {}", m.kills, m.supports),
-                    0,
-                    DIM,
-                );
-                self.txt(16, 291, &format!("战损 {}", m.spent), 0, DIM);
                 self.rect(265, 321, 364, 114, INK);
-                if let Some(id) = g.reward {
+                if spectator {
+                    self.txt(280, 335, "观战记录", 3, PAPER);
+                    self.txt(
+                        280,
+                        380,
+                        &format!("剩余战力   {} : {}", b.bank[0], b.bank[1]),
+                        1,
+                        DIM,
+                    );
+                    self.txt(280, 404, "四台机体全程由 AI 驾驶", 0, DIM);
+                } else if let Some(id) = g.reward {
                     let l = &LIVERIES[id as usize];
                     self.swatch(id as usize, 273, 329, 98, 98);
                     self.txt(383, 329, "S 级奖励 · 已收藏", 0, BRASS);
@@ -733,16 +728,28 @@ impl Ui {
                 let (start, step) = (323, 38);
                 let slots = g.active_slots();
                 let names = ["同阵容再战", "调整阵容", "返回工作台"];
-                let base = g.row / 3 * 3;
-                for i in base..(base + 3).min(3 + slots.len()) {
+                let choice = if confirming { Some(0) } else { g.result_choice() };
+                let base = choice.unwrap_or(0) / 3 * 3;
+                for i in base..(base + 3).min(g.result_count()) {
                     let n = if i < 3 {
                         names[i].into()
                     } else {
                         format!("收藏：{}", g.lineup[slots[i - 3]].name)
                     };
-                    self.line(10, start + ((i - base) * step) as i32, 237, &n, g.row == i)
+                    self.line(10, start + ((i - base) * step) as i32, 237, &n, choice == Some(i))
                 }
-                self.foot("上下 选择   A 确认   START 再战   B 返回")
+                if confirming {
+                    self.rect(123, 126, 394, 225, DEEP);
+                    self.rect(126, 129, 388, 219, INK);
+                    self.rect(126, 129, 388, 4, BRASS);
+                    self.centered(320, 147, "确认再战？", 4, PAPER);
+                    self.centered(320, 196, "沿用本场阵容和场地", 1, DIM);
+                    self.line(148, 239, 344, "返回结算", g.row == 0);
+                    self.line(148, 286, 344, "开始下一局", g.row == 1);
+                    self.foot("上下 选择   A 确认   B 取消")
+                } else {
+                    self.foot("上下 选择   A 确认   B 返回工作台")
+                }
             }
         }
     }

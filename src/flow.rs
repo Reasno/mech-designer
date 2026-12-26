@@ -3,6 +3,7 @@ use crate::{
     ime::{Ime, ImeAction},
     parts::{DB, Design, LIVERIES, Rng},
     sim::{Battle, Cmd, Outcome, score},
+    tutorial::{self, Tutorial},
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -15,8 +16,27 @@ pub enum Page {
     Brief,
     Fight,
     Pause,
+    TrainingComplete,
     Results,
+    ConfirmRematch,
     Confirm,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchMode {
+    Tutorial,
+    Training,
+    Duel,
+    Duo,
+    Spectate,
+}
+impl MatchMode {
+    const ALL: [Self; 5] = [
+        Self::Tutorial,
+        Self::Training,
+        Self::Duel,
+        Self::Duo,
+        Self::Spectate,
+    ];
 }
 pub const NAME_LIMIT: usize = 12;
 /// Y button fills the tag with two of these original auspicious characters.
@@ -122,9 +142,11 @@ pub struct Game {
     pub rng: Rng,
     pub lineup: [Design; 4],
     pub choice: [usize; 4],
-    pub duo: bool,
+    pub mode: MatchMode,
     pub map: usize,
     pub battle: Option<Battle>,
+    pub focus: usize,
+    pub tutorial: Option<Tutorial>,
     pub dirty: bool,
     pub message: String,
     pub typed: String,
@@ -140,6 +162,7 @@ pub struct Game {
     pub event: u8,
     pub view: f32,
     pub pitch: f32,
+    camera_hold: f32,
     pub paint: usize,
     pub reward: Option<u8>,
 }
@@ -157,9 +180,11 @@ impl Game {
             rng: Rng(seed),
             lineup: [p[0].clone(), p[2].clone(), p[1].clone(), p[0].clone()],
             choice: [0, 3, 2, 1],
-            duo: false,
+            mode: MatchMode::Duel,
             map: 0,
             battle: None,
+            focus: 0,
+            tutorial: None,
             dirty: false,
             message: String::new(),
             typed: String::new(),
@@ -175,6 +200,7 @@ impl Game {
             event: 0,
             view: 0.,
             pitch: 0.,
+            camera_hold: 0.,
             paint: 0,
             reward: None,
         }
@@ -255,10 +281,23 @@ impl Game {
         self.go(Page::Codex)
     }
     pub fn active_slots(&self) -> Vec<usize> {
-        if self.duo {
-            vec![0, 1, 2, 3]
+        match self.mode {
+            MatchMode::Tutorial => vec![],
+            MatchMode::Training => vec![0, 2, 3],
+            MatchMode::Duel => vec![0, 2],
+            MatchMode::Duo | MatchMode::Spectate => vec![0, 1, 2, 3],
+        }
+    }
+    /// Row zero leaves the results visible without an action selected.
+    pub fn result_choice(&self) -> Option<usize> {
+        self.row.checked_sub(1)
+    }
+    /// Spectator results only offer rematch, lineup and desk; piloted matches add hangar rows.
+    pub fn result_count(&self) -> usize {
+        if self.mode == MatchMode::Spectate {
+            3
         } else {
-            vec![0, 2]
+            3 + self.active_slots().len()
         }
     }
     pub fn source_name(&self, i: usize) -> String {
@@ -283,7 +322,35 @@ impl Game {
             _ => self.rng.random(),
         };
     }
+    fn reset_camera(&mut self) {
+        self.view = 0.;
+        self.pitch = 0.;
+        self.camera_hold = 0.;
+    }
+    pub fn update_camera(&mut self, (x, y): (f32, f32), dt: f32) {
+        let active = |v: f32| if v.abs() > 0.08 { v } else { 0. };
+        let (x, y) = (active(x), active(y));
+        if x != 0. || y != 0. {
+            self.view = (self.view - x * dt * 1.5).clamp(-1.2, 1.2);
+            self.pitch = (self.pitch - y * dt).clamp(-0.65, 1.2);
+            self.camera_hold = 0.25;
+            return;
+        }
+        let recenter_time = (dt - self.camera_hold).max(0.);
+        self.camera_hold = (self.camera_hold - dt).max(0.);
+        if recenter_time > 0. && (self.view != 0. || self.pitch != 0.) {
+            // The scene points at the current target when these offsets are zero.
+            let decay = (-7.5 * recenter_time).exp();
+            let recenter = |angle: f32| {
+                let next = angle * decay;
+                if next.abs() < 0.004 { 0. } else { next }
+            };
+            self.view = recenter(self.view);
+            self.pitch = recenter(self.pitch);
+        }
+    }
     fn drill(&mut self){
+        self.tutorial = None;
         let mut own=self.designer.clone();own.parts[self.slot]=self.candidate as u8;
         let mut b=Battle::new(self.map,vec![own,DB.presets[1].clone()],73);
         b.drill=true;
@@ -292,28 +359,79 @@ impl Game {
             bot.old=[bot.x,bot.y,bot.z];
         }
         if self.slot==4 && self.candidate==5{b.bots[0].fuel=20.;}
-        self.battle=Some(b);self.view=0.;self.pitch=0.;self.go(Page::Fight);
+        self.battle = Some(b);
+        self.reset_camera();
+        self.go(Page::Fight);
     }
     pub fn start(&mut self) {
+        if self.mode == MatchMode::Tutorial {
+            let roster = std::array::from_fn(|i| DB.presets[i].clone());
+            self.battle = Some(Battle::training(tutorial::MAP, roster, 73));
+            self.tutorial = Some(Tutorial::default());
+            self.reward = None;
+            self.reset_camera();
+            self.go(Page::Fight);
+            return;
+        }
+        if self.mode == MatchMode::Training {
+            let slots = self.active_slots();
+            let r: Vec<_> = slots.iter().map(|i| self.lineup[*i].clone()).collect();
+            for d in &r {
+                self.garage.discover(d)
+            }
+            self.dirty = true;
+            let roster = [r[0].clone(), r[1].clone(), r[2].clone()];
+            self.battle = Some(Battle::training(
+                self.map,
+                roster,
+                self.rng.next() as u64,
+            ));
+            self.tutorial = None;
+            self.reward = None;
+            self.reset_camera();
+            self.go(Page::Fight);
+            return;
+        }
+        self.tutorial = None;
         let slots = self.active_slots();
         let r: Vec<_> = slots.iter().map(|i| self.lineup[*i].clone()).collect();
         for d in &r {
             self.garage.discover(d)
         }
         self.dirty = true;
-        self.battle = Some(Battle::new(self.map, r, self.rng.next() as u64));
+        let mut battle = Battle::new(self.map, r, self.rng.next() as u64);
+        battle.spectate = self.mode == MatchMode::Spectate;
+        self.battle = Some(battle);
+        self.focus = 0;
         self.reward = None;
         self.go(Page::Fight);
-        self.view = 0.;
-        self.pitch = 0.
+        self.reset_camera();
     }
     pub fn simulate(&mut self, c: Cmd) {
         if self.page == Page::Fight {
             let b = self.battle.as_mut().unwrap();
+            if let Some(tutorial) = &mut self.tutorial {
+                tutorial.advance(b, c);
+                self.event = self.event.max(b.cue);
+                return;
+            }
             b.advance(Some(c));
+            if self.mode == MatchMode::Spectate {
+                let f = self.focus.min(b.bots.len() - 1);
+                if !b.bots[f].alive() {
+                    if let Some(j) = b.bots.iter().position(|u| u.alive()) {
+                        self.focus = j;
+                    }
+                }
+            }
             self.event = self.event.max(b.cue);
             if b.outcome.is_some() {
                 if b.drill {self.drill();return;}
+                if self.mode == MatchMode::Spectate {
+                    self.reward = None;
+                    self.go(Page::Results);
+                    return;
+                }
                 let m = &b.bots[0];
                 let grade = score(
                     b.outcome.unwrap(),
@@ -323,7 +441,9 @@ impl Game {
                     m.spent,
                     b.bots.len() == 4,
                 );
-                if grade.rank == 'S' {
+                // 涂装奖励只在 1v1 与 2v2 的 S 级结算发放。
+                let ranked = matches!(self.mode, MatchMode::Duel | MatchMode::Duo);
+                if ranked && grade.rank == 'S' {
                     self.reward = self.garage.grant_random(&mut self.rng);
                     self.dirty = true;
                 } else {
@@ -333,9 +453,21 @@ impl Game {
             }
         }
     }
+    /// Automation-only: jump straight to a spectator result without a reward.
+    pub fn debug_spectate_results(&mut self) {
+        self.mode = MatchMode::Spectate;
+        self.start();
+        if let Some(b) = self.battle.as_mut() {
+            b.outcome = Some(Outcome::Winner(0));
+            b.bots[0].kills = 2;
+            b.bots[2].kills = 1;
+        }
+        self.reward = None;
+        self.go(Page::Results);
+    }
     /// Automation-only: jump straight to an S-rank result with a random livery reward.
     pub fn debug_s_results(&mut self) {
-        self.duo = true;
+        self.mode = MatchMode::Duo;
         self.start();
         if let Some(b) = self.battle.as_mut() {
             b.outcome = Some(Outcome::Winner(0));
@@ -389,10 +521,18 @@ impl Game {
         match self.page {
             Page::Desk => {
                 self.row = mv(self.row, v, 10);
+                if h > 0 && self.row < 6 {
+                    self.row = 6 + self.row.min(3);
+                } else if h < 0 && self.row >= 6 {
+                    self.row -= 6;
+                }
                 if k.l || k.r {
                     self.turn += (i32::from(k.r) - i32::from(k.l)) as f32 * 0.35
                 }
                 if k.start {
+                    if self.mode == MatchMode::Tutorial {
+                        self.mode = MatchMode::Duel;
+                    }
                     self.pick(0, 0);
                     self.start()
                 } else if k.a {
@@ -427,6 +567,7 @@ impl Game {
             }
             Page::Parts => {
                 self.candidate = mv(self.candidate, v + h, 6);
+                self.turn += (i32::from(k.r) - i32::from(k.l)) as f32 * 0.35;
                 if k.y && matches!(self.slot,3|4) {self.drill()}
                 else if k.a {
                     self.designer.parts[self.slot] = self.candidate as u8;
@@ -549,7 +690,11 @@ impl Game {
             }
             Page::Brief => {
                 let slots = self.active_slots();
-                let end = 2 + slots.len();
+                let end = if self.mode == MatchMode::Tutorial {
+                    1
+                } else {
+                    2 + slots.len()
+                };
                 self.row = mv(self.row, v, end + 1);
                 if k.b {
                     self.go(Page::Desk)
@@ -558,7 +703,7 @@ impl Game {
                 } else if h != 0 || k.a || k.y {
                     let step = if h == 0 { 1 } else { h };
                     if self.row == 0 {
-                        self.duo = !self.duo
+                        self.mode = MatchMode::ALL[mv(self.mode as usize, step, MatchMode::ALL.len())]
                     } else if self.row == 1 {
                         self.map = mv(self.map, step, 3)
                     } else if self.row < end {
@@ -574,38 +719,92 @@ impl Game {
                 }
             }
             Page::Fight => {
+                if self.mode == MatchMode::Spectate && k.y {
+                    if let Some(b) = &self.battle {
+                        self.focus = (self.focus + 1) % b.bots.len();
+                    }
+                }
                 if k.start {
-                    if self.battle.as_ref().is_some_and(|b|b.drill){self.battle=None;self.go(Page::Parts)}
-                    else{self.go(Page::Pause)}
+                    if self.battle.as_ref().is_some_and(|b| b.drill) {
+                        self.battle = None;
+                        self.go(Page::Parts)
+                    } else {
+                        if let Some(tutorial) = &mut self.tutorial {
+                            tutorial.pause();
+                        }
+                        self.go(Page::Pause)
+                    }
                 }
             }
             Page::Pause => {
                 self.row = mv(self.row, v, 3);
                 if k.b || k.start || (k.a && self.row == 0) {
-                    self.go(Page::Fight)
+                    let complete = self.tutorial.as_mut().is_some_and(|t| t.resume(k.start));
+                    self.go(if complete {
+                        Page::TrainingComplete
+                    } else {
+                        Page::Fight
+                    })
                 } else if k.a && self.row == 1 {
-                    let next=if self.battle.as_ref().is_some_and(|b|b.drill){Page::Parts}else{Page::Desk};
+                    let next = if self.tutorial.take().is_some()
+                        || self.mode == MatchMode::Spectate
+                    {
+                        Page::Brief
+                    } else if self.battle.as_ref().is_some_and(|b| b.drill) {
+                        Page::Parts
+                    } else {
+                        Page::Desk
+                    };
                     self.go(next);
                     self.battle = None
                 } else if k.a {
                     self.exit = true
                 }
             }
+            Page::TrainingComplete => {
+                if k.y {
+                    self.start()
+                } else if k.a || k.b || k.start {
+                    self.tutorial = None;
+                    self.battle = None;
+                    self.go(Page::Brief)
+                }
+            }
             Page::Results => {
-                let n = self.active_slots().len();
-                self.row = mv(self.row, v, 3 + n);
-                if k.b || (k.a && self.row == 2) {
+                if k.b {
                     self.go(Page::Desk)
-                } else if k.a || k.start {
-                    if self.row == 0 || k.start {
+                } else if v != 0 {
+                    let n = self.result_count();
+                    self.row = 1 + self.result_choice().map_or_else(
+                        || if v > 0 { 0 } else { n - 1 },
+                        |row| mv(row, v, n),
+                    );
+                } else if k.a {
+                    match self.result_choice() {
+                        None => {}
+                        Some(0) => self.go(Page::ConfirmRematch),
+                        Some(1) => self.go(Page::Brief),
+                        Some(2) => self.go(Page::Desk),
+                        Some(row) if row >= 3 && self.mode != MatchMode::Spectate => {
+                            let i = self.active_slots()[row - 3];
+                            self.designer = self.lineup[i].clone();
+                            self.edit = None;
+                            self.name(Page::Results)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Page::ConfirmRematch => {
+                if k.b {
+                    self.go(Page::Results)
+                } else if v != 0 {
+                    self.row = mv(self.row, v, 2);
+                } else if k.a {
+                    if self.row == 1 {
                         self.start()
-                    } else if self.row == 1 {
-                        self.go(Page::Brief)
                     } else {
-                        let i = self.active_slots()[self.row - 3];
-                        self.designer = self.lineup[i].clone();
-                        self.edit = None;
-                        self.name(Page::Results)
+                        self.go(Page::Results)
                     }
                 }
             }
@@ -649,6 +848,71 @@ mod name_tests {
         });
         assert_eq!(g.page, Page::Desk);
         assert_eq!(g.designer.name, g.typed.trim());
+    }
+
+    #[test]
+    fn mode_order_is_tutorial_training_duel_duo_spectate() {
+        assert_eq!(
+            MatchMode::ALL,
+            [
+                MatchMode::Tutorial,
+                MatchMode::Training,
+                MatchMode::Duel,
+                MatchMode::Duo,
+                MatchMode::Spectate
+            ]
+        );
+    }
+
+    #[test]
+    fn training_start_deploys_the_designer_and_two_stationary_targets() {
+        let mut g = Game::new(Garage::default(), 1);
+        g.mode = MatchMode::Training;
+        g.start();
+        assert_eq!(g.page, Page::Fight);
+        let b = g.battle.as_ref().unwrap();
+        assert_eq!(b.bots.len(), 3);
+        assert!(b.training);
+        assert!(g.tutorial.is_none());
+        assert_eq!((b.bots[0].team, b.bots[1].team, b.bots[2].team), (0, 1, 1));
+    }
+
+    #[test]
+    fn spectator_deploys_four_ai_and_ignores_player_input() {
+        let mut g = Game::new(Garage::default(), 1);
+        g.mode = MatchMode::Spectate;
+        g.start();
+        assert_eq!(g.page, Page::Fight);
+        let b = g.battle.as_ref().unwrap();
+        assert_eq!(b.bots.len(), 4);
+        assert!(!b.training);
+        assert_eq!(g.focus, 0);
+        // Every slot, including the former player slot, is driven by AI.
+        let start = (b.bots[0].x, b.bots[0].z);
+        drop(b);
+        for _ in 0..120 {
+            g.simulate(Cmd::default());
+        }
+        assert!(g.battle.as_ref().unwrap().outcome.is_none());
+        let b = g.battle.as_ref().unwrap();
+        assert!((b.bots[0].x - start.0).hypot(b.bots[0].z - start.1) > 1.);
+        assert!(g.reward.is_none());
+    }
+
+    #[test]
+    fn spectator_result_never_grants_livery_even_at_s_rank() {
+        let mut g = Game::new(Garage::default(), 1);
+        g.mode = MatchMode::Spectate;
+        g.start();
+        let b = g.battle.as_mut().unwrap();
+        b.outcome = Some(Outcome::Winner(0));
+        b.bots[0].contribution = 750.;
+        b.bots[0].supports = 2;
+        b.bots[0].spent = 1500;
+        g.simulate(Cmd::default());
+        assert_eq!(g.page, Page::Results);
+        assert!(g.reward.is_none());
+        assert!(g.garage.unlocked.is_empty());
     }
 
     #[test]

@@ -48,7 +48,11 @@ impl Ui {
     }
     pub(super) fn combat_hud(&self, g: &Game) {
         let b = g.battle.as_ref().unwrap();
-        let me = &b.bots[0];
+        let spectator = g.mode == mech_designer::flow::MatchMode::Spectate;
+        let focus = g.focus.min(b.bots.len() - 1);
+        let me = &b.bots[focus];
+        let lesson = g.tutorial.is_some();
+        let practice = b.drill || lesson || b.is_training();
         for q in [
             [6., 6., 628., 52.],
             [7., 359., 251., 117.],
@@ -61,22 +65,28 @@ impl Ui {
             };
             self.blit(self.instruments, q.map(|v| v * 2.), dst, 0xffffff);
         }
-        let score = if b.drill {
-            [me.hp.max(0), b.bots[1].hp.max(0)]
+        let score = if practice {
+            [me.hp.max(0), b.bots[me.target].hp.max(0)]
         } else {
             b.bank
         };
-        self.txt(50, 17, "我方", 0, JADE);
+        self.txt(50, 17, if spectator { "青队" } else { "我方" }, 0, JADE);
         self.txt(104, 12, &score[0].to_string(), 4, INK);
         self.txt(452, 12, &score[1].to_string(), 4, INK);
-        self.txt(553, 17, if b.drill { "靶机" } else { "对手" }, 0, PEACH);
+        self.txt(
+            553,
+            17,
+            if practice { "靶机" } else if spectator { "赤队" } else { "对手" },
+            0,
+            PEACH,
+        );
         self.ticks(
             21,
             44,
             177,
             4,
             12,
-            score[0] as f32 / if b.drill { me.max as f32 } else { 6000. },
+            score[0] as f32 / if practice { me.max as f32 } else { 6000. },
             JADE,
             0x4a6058,
         );
@@ -86,7 +96,7 @@ impl Ui {
             177,
             4,
             12,
-            score[1] as f32 / if b.drill { b.bots[1].max as f32 } else { 6000. },
+            score[1] as f32 / if practice { b.bots[me.target].max as f32 } else { 6000. },
             PEACH,
             0x4a6058,
         );
@@ -94,13 +104,19 @@ impl Ui {
         self.centered(
             320,
             12,
-            &if b.drill {
+            &if lesson {
+                "教学".into()
+            } else if b.drill {
                 "试招".into()
+            } else if b.is_training() {
+                "训练".into()
+            } else if spectator {
+                format!("观战 {:02}:{:02}", sec / 60, sec % 60)
             } else {
                 format!("{:02}:{:02}", sec / 60, sec % 60)
             },
             4,
-            if sec <= 30 { BRASS } else { PAPER },
+            if !practice && sec <= 30 { BRASS } else { PAPER },
         );
         let hp = me.hp.max(0) as f32 / me.max as f32;
         self.txt(15, 375, "耐久", 0, INK);
@@ -127,6 +143,11 @@ impl Ui {
             0x53685f,
         );
         self.txt(96, 407, "觉醒", 0, INK);
+        let burst_col = match me.d.burst_kind() {
+            mech_designer::parts::BurstKind::Mobility => JADE,
+            mech_designer::parts::BurstKind::Shooting => COPPER,
+            mech_designer::parts::BurstKind::Raging => 0xff7a5c,
+        };
         self.ticks(
             132,
             415,
@@ -138,49 +159,81 @@ impl Ui {
             } else {
                 me.meter / 100.
             },
-            COPPER,
+            burst_col,
             0x53685f,
         );
         let left = (b.bank[0] - me.d.cost()).max(0);
+        let status = if me.act == Action::GuardBreak && me.alive() {
+            "防御崩溃".to_string()
+        } else if me.counter > 0. && me.alive() {
+            "反击就绪".to_string()
+        } else if b.drill {
+            "START 返回工坊".to_string()
+        } else if !me.alive() {
+            "机体复活中".to_string()
+        } else if me.hot {
+            "喷射过热".to_string()
+        } else if me.overdrive > 0. {
+            "飞轮超频中".to_string()
+        } else if me.burst > 0. {
+            format!("{}觉醒中", me.d.burst_kind().name())
+        } else if me.meter >= 100. {
+            format!("SELECT  {}觉醒就绪", me.d.burst_kind().name())
+        } else if me.act == Action::Land {
+            "落地硬直".to_string()
+        } else if spectator {
+            "Y 切换机体 · 右摇杆转镜头".to_string()
+        } else if practice {
+            "START 暂停".to_string()
+        } else if left == 0 {
+            "下次击坠：败北".to_string()
+        } else if left < me.d.cost() {
+            "下次击坠：超支".to_string()
+        } else {
+            "下次满耐久复活".to_string()
+        };
         self.txt(
             20,
             447,
-            if b.drill {
-                "START 返回工坊"
-            } else if !me.alive() {
-                "机体复活中"
-            } else if me.hot {
-                "喷射过热"
-            } else if me.overdrive > 0. {
-                "飞轮超频中"
-            } else if me.burst > 0. {
-                "觉醒中"
-            } else if me.meter >= 100. {
-                "SELECT  觉醒就绪"
-            } else if me.act == Action::Land {
-                "落地硬直"
-            } else if left == 0 {
-                "下次击坠：败北"
-            } else if left < me.d.cost() {
-                "下次击坠：超支"
-            } else {
-                "下次满耐久复活"
-            },
+            &status,
             0,
-            if left == 0 || me.hot { PEACH } else { 0xc5d6c7 },
+            if (!practice && !spectator && left == 0) || me.hot {
+                PEACH
+            } else if me.counter > 0. {
+                COPPER
+            } else {
+                0xc5d6c7
+            },
         );
         self.rect(17, 434, 155, 2, 0x47615a);
         if b.bots.len() == 4 {
-            let a = &b.bots[1];
-            self.rect(12, 333, 186, 27, DEEP);
-            self.rect(12, 333, 3, 27, JADE);
-            self.txt(
-                21,
-                336,
-                &format!("僚机  {} / {}", a.hp.max(0), a.max),
-                0,
-                INK,
-            );
+            if let Some((_, a)) = b
+                .bots
+                .iter()
+                .enumerate()
+                .find(|(j, u)| *j != focus && u.team == me.team)
+            {
+                self.rect(12, 333, 186, 27, DEEP);
+                self.rect(
+                    12,
+                    333,
+                    3,
+                    27,
+                    if me.team == 0 { JADE } else { PEACH },
+                );
+                self.txt(
+                    21,
+                    336,
+                    &format!(
+                        "{}  {} / {}",
+                        if spectator { "同队" } else { "僚机" },
+                        a.hp.max(0),
+                        a.max
+                    ),
+                    0,
+                    INK,
+                );
+            }
         }
         let k = me.d.parts[4] as usize;
         let arm = me.d.p(3);
@@ -200,7 +253,7 @@ impl Ui {
             );
         }
         let spec = me.d.p(4);
-        let cast = b.casts.iter().rev().find(|c| c.owner == 0);
+        let cast = b.casts.iter().rev().find(|c| c.owner == focus);
         self.mark(
             k,
             414,
@@ -215,13 +268,17 @@ impl Ui {
         self.centered(436, 442, "R2", 2, INK);
         self.txt(477, 395, &spec.name, 3, PAPER);
         let status = if let Some(c) = cast {
-            if c.fired {
+            if c.interrupted {
+                "打断".into()
+            } else if c.complete() {
                 "释放".into()
+            } else if c.beats > 0 {
+                format!("连段  {}/{}", c.beats, mech_designer::sim::Cast::offsets(c.kind).len())
             } else {
                 "起手".into()
             }
         } else if !me.alive() {
-            "复归中".into()
+            "准备重新出击".into()
         } else if me.cd[3] > 0.01 {
             format!("冷却  {:.1}s", me.cd[3])
         } else if !me.can_cast() {

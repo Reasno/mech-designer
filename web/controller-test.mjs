@@ -15,5 +15,18 @@ const travel=async axis=>{
 const left=await travel(-.5),right=await travel(.5);
 console.log('half-stick signed screen-right displacement:',{left,right});
 assert.ok(left<-.15 && right>.15,'left/right gamepad input must move in the corresponding screen direction');
+const rightStick=(x,y=0)=>page.evaluate(([x,y])=>{testPad.axes=[0,0,x,y]},[x,y]);
+await rightStick(.75,-.6);
+await wait(()=>mechState.camera[0]<-.25 && mechState.camera[1]>.12);
+const cameraTarget=(await state()).target;
+await rightStick(0);
+await wait(()=>mechState.camera[0]>-.18 && mechState.camera[0]<-.02);
+await wait(()=>mechState.camera.every(angle=>angle===0));
+assert.equal((await state()).target,cameraTarget);
+await rightStick(-.75);
+await wait(()=>mechState.camera[0]>.25);
+await rightStick(0);
+await wait(()=>mechState.camera.every(angle=>angle===0));
+console.log('PASS: right stick yaw reverses left/right, pitch keeps its direction, and release eases back to lock-on.');
 await page.evaluate(()=>dispatchEvent(new Event('blur')));await wait(()=>mechState.page==='Pause');const t=(await state()).tick;await page.waitForTimeout(220);assert.equal((await state()).tick,t);await tap(9);await wait(()=>mechState.page==='Fight');await tap(9);await tap(13);await tap(1);await wait(()=>mechState.page==='Desk');
 await page.evaluate(()=>{gizletInput.storage.setItem('mech.designer','{');gizletInput.storage.setItem('mech.designer.bak','{')});await page.reload();await wait(()=>globalThis.mechState?.page==='Desk'&&mechState.entries===0);console.log('PASS: standard gamepad A / D-pad / Start; half-stick movement; 12-character name; safe backup recovery; blur pause; double-corrupt recovery.')}finally{await b.close()}

@@ -255,6 +255,7 @@ impl Brush {
         let p = add(e.p, mul(d, -0.20));
         let c = match e.kind {
             ImpactKind::Block => 0x9deef9,
+            ImpactKind::GuardBreak => 0xf9d985,
             ImpactKind::Chip => 0xe5b278,
             ImpactKind::Hit => 0xffa35c,
             ImpactKind::Break => 0xff813f,
@@ -275,9 +276,16 @@ impl Brush {
             self.hoop(p, d, r * 0.72, 0.032, 0., TAU, 6, IV, o);
             return;
         }
+        if e.kind == ImpactKind::GuardBreak {
+            for k in 0..6 {
+                self.hoop(p, d, 0.40 + t * 0.50, 0.05, k as f32 * TAU / 6.,
+                    0.72, 3, c, o);
+            }
+        }
         let (size, n) = match e.kind {
             ImpactKind::Chip => (0.48, 6),
             ImpactKind::Break => (1.66, 15),
+            ImpactKind::GuardBreak => (1.13, 10),
             _ => (0.97, 11),
         };
         for j in 0..n {
@@ -318,20 +326,27 @@ impl Brush {
         }
     }
     pub(super) fn cut(&mut self, b: &Bot) {
-        let t = (1. - b.hold / 0.25).clamp(0., 1.);
+        let beat = &mech_designer::sim::MELEE[b.melee_step as usize];
+        let t = (1. - b.hold / (beat.end as f32 * mech_designer::sim::DT)).clamp(0., 1.);
+        let active = beat.hit as f32 / beat.end as f32;
+        let sweep = (t / (active + 0.14)).min(1.);
         let col = if b.team == 0 { 0x63f3ee } else { 0xff8c81 };
         let p = b.pos();
-        let tip = -1.42 + 3.24 * (t * 1.8).min(1.);
+        let tip = -1.42 + 3.24 * sweep;
         let span = 2.15 * (t * 4.).min(1.) * (1. - (t - 0.50).max(0.) * 1.55);
         let o = (1. - t * t).min(1.);
         let at = |f: f32, r: f32| {
             let a = tip - span * (1. - f);
-            polar(p, r, b.yaw + a, 0.38 * a.sin() + 0.10 * (2. * f - 1.))
+            match b.melee_step {
+                1 => polar(p, r, b.yaw - a, 0.30 * a.sin() + 0.25),
+                2 => polar(p, r * (0.74 + 0.26 * a.sin()), b.yaw + a * 0.24, 0.39 - a * r * 0.43),
+                _ => polar(p, r, b.yaw + a, 0.14 * a.sin() - 0.15),
+            }
         };
         for j in 0..20 {
             let f = j as f32 / 20.;
             let g = (j + 1) as f32 / 20.;
-            let outside = |f: f32| 1.30 + 0.22 * f;
+            let outside = |f: f32| beat.reach - 0.27 + 0.22 * f;
             let inside = |f: f32| outside(f) - 0.04 - 0.49 * f;
             self.tri(
                 at(f, outside(f)),
@@ -357,8 +372,8 @@ impl Brush {
             );
             if j < 15 {
                 self.ribbon(
-                    at(f, 1.62),
-                    at(g, 1.62),
+                    at(f, beat.reach),
+                    at(g, beat.reach),
                     0.019 * f,
                     0.020 * g,
                     col,

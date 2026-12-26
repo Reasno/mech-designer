@@ -41,6 +41,22 @@ pub static LIVERIES: LazyLock<Vec<Livery>> = LazyLock::new(|| {
         .collect()
 });
 pub const SLOTS: [&str; 5] = ["主干", "底盘", "动力", "武装", "大招"];
+/// 觉醒类型由主干（装甲舱）定位决定：轻型机动、中型射击、重型霸体。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BurstKind {
+    Mobility,
+    Shooting,
+    Raging,
+}
+impl BurstKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            BurstKind::Mobility => "机动",
+            BurstKind::Shooting => "射击",
+            BurstKind::Raging => "霸体",
+        }
+    }
+}
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Design {
     pub name: String,
@@ -49,6 +65,13 @@ pub struct Design {
     pub livery: u8,
 }
 impl Design {
+    pub fn burst_kind(&self) -> BurstKind {
+        match self.parts[0] {
+            0 | 1 => BurstKind::Mobility,
+            2 | 3 => BurstKind::Shooting,
+            _ => BurstKind::Raging,
+        }
+    }
     /// The last mesh is the trim belonging to the core. The equipped technique
     /// is part of the blueprint/save code but has no geometry of its own.
     pub fn visual_parts(&self) -> [u8; 5] {

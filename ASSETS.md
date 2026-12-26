@@ -2,7 +2,9 @@
 
 三座竞技场的远景取自原创生成画《联赛景片》（art/material-originals/league-stage-cycloramas.jpg）。scripts/league-surfaces.py 分别制作天幕、选场明信片、台面丝印与掩体饰面，并按实际场地布局烘焙投影。大招印章和墨迹使用原创原画；scripts/prepare-combat-art.py 制作特效图集和战斗仪表。弹道、刃光、喷口与命中效果在游戏内实时绘制；scripts/league-audio.py 合成六件武装、挥斩和格挡的音色。
 
-六张设定图（纸燕、铜尺、方堡及三座竞技场）和四张漫反射材质原图由内置 GenerateImage 文生图工具按原创美术企划生成。原图位于 art/references 和 art/material-originals；参考图用于轮廓与色板比对。游戏图集由原始材质裁切、校色并缩放至 1024×1024。机库封面来自机体设定图。
+六张设定图（三台样机与三座竞技场）和四张漫反射材质原图由内置 GenerateImage 文生图工具按原创美术企划生成。原图位于 art/references 和 art/material-originals；参考图用于轮廓与色板比对。游戏图集由原始材质裁切、校色并缩放至 1024×1024。
+
+商店及启动器图标使用原创矢量装甲标志，源文件为 `art/brand/emblem.svg`。商店封面由三张机体设定图与中英文字标组成。字标使用 Gizlet Sans Bold 转曲；`scripts/prepare-brand.py` 导出图标、透明底矢量标志和封面，依赖 CairoSVG、Pillow 和 fontTools。
 
 工坊切割垫插画和模型转印纹样原画由内置 GenerateImage 生成，分别存于 art/material-originals/atelier-workbench.jpg、enamel-transfers.jpg。scripts/prepare-liveries.py 将纹样分版，按 assets/data/liveries.json 的配色印在漆面与游戏色样册上。试作象牙与 14 款奖励涂装各使用一张 512×512 PNG：外甲按机体坐标连续铺色，骨架、金属与光学件使用独立色区。art/liveries-contact.png 收录全部 15 张色样。
 

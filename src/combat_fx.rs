@@ -1,4 +1,5 @@
 //! Short-lived ink, enamel and brass shapes. All timing comes from battle ticks.
+use mech_designer::parts::BurstKind;
 use mech_designer::sim::{Action, Battle, Cast, ImpactKind};
 use raylib_sys as r;
 use std::f32::consts::{PI, TAU};
@@ -140,8 +141,8 @@ impl Brush {
     fn cast(&mut self, c: &Cast, b: &Battle, f: f32) {
         let age = (c.age(b.tick) as f32 + f).max(0.);
         let warm = (age / c.delay as f32).clamp(0., 1.);
-        let t = ((age - c.delay as f32) / c.linger() as f32).clamp(0., 1.);
-        let o = if c.fired {
+        let t = ((age - c.final_age() as f32) / c.linger() as f32).clamp(0., 1.);
+        let o = if c.complete() {
             (1. - t).sqrt()
         } else {
             0.38 + 0.54 * warm
@@ -150,15 +151,52 @@ impl Brush {
         let col = pigment(c.kind, c.team);
         let yaw = c.yaw;
         let base = add(p, [0., -0.52, 0.]);
+        for at in c.beats_at().take(Cast::offsets(c.kind).len() - 1) {
+            let u = ((b.tick - at) as f32 + f) / 11.;
+            if u >= 1. {
+                continue;
+            }
+            let flash = (1. - u).sqrt();
+            match c.kind {
+                0 => {
+                    for j in 0..2 {
+                        self.arc(add(base, [0., 0.34 + j as f32 * 0.19, 0.]),
+                            c.radius * (0.76 + 0.24 * u) - j as f32 * 0.30,
+                            0.08, yaw - 1.24, 2.48, 22, [IV, col][j], flash);
+                    }
+                }
+                2 => {
+                    self.ribbon(mix(p, c.end, 0.03), c.end, 0.055 * flash, 0.025 * flash, col, flash);
+                    self.ribbon(mix(p, c.end, 0.03), c.end, 0.016, 0.008, IV, flash);
+                }
+                3 => {
+                    let r = 0.27 + 1.18 * u;
+                    self.arc(c.end, r, 0.10, yaw, TAU, 24, IV, flash);
+                    self.seal(add(c.end, [0., 0.12, 0.]), 0.32 * flash, yaw, col, flash);
+                }
+                4 | 5 => {
+                    let direction = if c.kind == 4 { 1. } else { -1. };
+                    for j in 0..3 {
+                        self.arc(add(base, [0., 0.13 + j as f32 * 0.20, 0.]),
+                            0.6 + direction * (u - 0.5) * 0.54, 0.052, yaw + u,
+                            TAU, 16, [col, IV, BR][j], flash);
+                    }
+                }
+                _ => {} // Each launched bird carries its own trail.
+            }
+        }
+        if c.interrupted {
+            return;
+        }
         match c.kind {
             0 => {
                 for j in 0..3 {
-                    let r = if c.fired {
+                    let r = if c.complete() {
                         c.radius * (0.64 + 0.36 * t) - j as f32 * 0.21
                     } else {
                         0.35 + warm * 0.38 + j as f32 * 0.09
                     };
-                    let h = if c.fired {
+                    let h = if c.complete() {
                         0.16 + j as f32 * 0.14
                     } else {
                         0.10 + j as f32 * 0.08
@@ -178,7 +216,7 @@ impl Brush {
                     let a = yaw - 1.2 + j as f32 * 0.40;
                     self.ribbon(
                         polar(base, 0.25, a, 0.15),
-                        polar(base, if c.fired { c.radius } else { 0.7 }, a, 0.36),
+                        polar(base, if c.complete() { c.radius } else { 0.7 }, a, 0.36),
                         0.038 * o,
                         0.006,
                         BR,
@@ -187,16 +225,12 @@ impl Brush {
                 }
             }
             1 => {
-                for j in 0..3 {
+                for j in c.beats..3 {
                     let side = j as f32 - 1.;
                     let a = yaw + side * (0.45 + 0.28 * warm);
                     let pos = polar(
                         p,
-                        if c.fired {
-                            0.7 + 2.1 * t
-                        } else {
-                            0.3 + 0.38 * warm
-                        },
+                        0.3 + 0.38 * warm,
                         a,
                         0.12 + side.abs() * 0.18,
                     );
@@ -220,7 +254,7 @@ impl Brush {
                 let up = unit(cross(side, dir));
                 let muzzle = add(p, mul(dir, 0.43));
                 let end = c.end;
-                if c.fired {
+                if c.complete() {
                     self.ribbon(muzzle, end, 0.145 * o, 0.085 * o, col, 0.83 * o);
                     self.ribbon(muzzle, end, 0.045 * o, 0.028 * o, IV, o);
                     for strand in 0..2 {
@@ -258,7 +292,7 @@ impl Brush {
                         self.ribbon(at(a), at(e), 0.018, 0.018, if j == 1 { IV } else { BR }, o);
                     }
                 }
-                if c.fired {
+                if c.complete() {
                     for j in 1..13 {
                         let at = mix(muzzle, end, j as f32 / 13.);
                         self.ribbon(
@@ -278,7 +312,7 @@ impl Brush {
                 self.arc(q, 2., 0.07, a, TAU, 36, col, o);
                 self.arc(
                     add(q, [0., 0.013, 0.]),
-                    if c.fired {
+                    if c.complete() {
                         0.35 + 1.6 * t
                     } else {
                         1.8 - 1.4 * warm
@@ -301,10 +335,10 @@ impl Brush {
                         o,
                     );
                 }
-                if !c.fired {
+                if c.beats == 0 {
                     let h = 2.7 * (1. - warm * warm) + 0.24;
                     self.seal(add(q, [0., h, 0.]), 0.37 + 0.12 * warm, a, col, o);
-                } else {
+                } else if c.complete() {
                     for j in 0..8 {
                         let a = a + j as f32 * TAU / 8.;
                         let pos = polar(q, 0.35 + 1.5 * t, a, 0.12 + 0.8 * (PI * t).sin());
@@ -313,7 +347,14 @@ impl Brush {
                 }
             }
             4 => {
-                let rad = if c.fired {
+                if c.complete() {
+                    for (i, ally) in b.bots.iter().enumerate() {
+                        if i != c.owner && ally.shielding == Some(c.owner) {
+                            self.ribbon(p, ally.pos(), 0.065 * o, 0.035 * o, col, o * 0.8);
+                        }
+                    }
+                }
+                let rad = if c.complete() {
                     1.05 + 0.9 * t
                 } else {
                     0.40 + 0.6 * warm
@@ -466,6 +507,40 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
                 0.8,
             );
         }
+        if b.burst > 0. {
+            let kind = b.burst_kind();
+            let col = match kind {
+                BurstKind::Mobility => 0x7df0d2,
+                BurstKind::Shooting => BR,
+                BurstKind::Raging => 0xff7056,
+            };
+            let rot = b.phase * 2.2 + (6. - b.burst) * 1.7;
+            let sweep = match kind {
+                BurstKind::Mobility => PI * 1.8,
+                BurstKind::Shooting => PI * 1.2,
+                BurstKind::Raging => PI * 0.9,
+            };
+            pen.arc(
+                add(p, [0., -0.32, 0.]),
+                0.62,
+                0.045,
+                rot,
+                sweep,
+                20,
+                col,
+                0.72,
+            );
+            pen.arc(
+                add(p, [0., -0.30, 0.]),
+                0.46,
+                0.03,
+                -rot * 0.8,
+                PI * 1.4,
+                16,
+                IV,
+                0.5,
+            );
+        }
     }
     unsafe {
         r::rlEnd();
@@ -501,28 +576,31 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
         }
     };
     for c in &b.casts {
+        if c.interrupted {
+            continue;
+        }
         let a = c.age(b.tick) as f32 + alpha;
-        let t = ((a - c.delay as f32) / c.linger() as f32).clamp(0., 1.);
+        let t = ((a - c.final_age() as f32) / c.linger() as f32).clamp(0., 1.);
         let warm = (a / c.delay as f32).min(1.);
         let col = pigment(c.kind, c.team);
-        let o = if c.fired {
+        let o = if c.complete() {
             (1. - t).sqrt()
         } else {
             warm * 0.46
         };
         match c.kind {
             0 => {
-                let p = polar(c.source, if c.fired { 1.6 } else { 0.5 }, c.yaw, 0.16);
+                let p = polar(c.source, if c.complete() { 1.6 } else { 0.5 }, c.yaw, 0.16);
                 stamp(
                     0,
                     p,
-                    if c.fired { 3.7 } else { 1.2 },
+                    if c.complete() { 3.7 } else { 1.2 },
                     1.6,
                     13. + 24. * t,
                     col,
                     o * 0.93,
                 );
-                if c.fired {
+                if c.complete() {
                     stamp(
                         0,
                         add(p, [0., 0.10, 0.]),
@@ -553,12 +631,12 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
                     BR,
                     o * 0.81,
                 );
-                if c.fired {
+                if c.complete() {
                     stamp(1, c.end, 1.48, 1.48, 22., IV, o * 0.83);
                 }
             }
             3 => {
-                if c.fired {
+                if c.complete() {
                     stamp(
                         1,
                         add(c.end, [0., 0.50, 0.]),
@@ -633,10 +711,13 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
         }
     };
     for c in &b.casts {
+        if c.interrupted {
+            continue;
+        }
         let age = c.age(b.tick) as f32 + alpha;
         let warm = (age / c.delay as f32).min(1.);
-        let after = ((age - c.delay as f32) / c.linger() as f32).clamp(0., 1.);
-        let amp = if c.fired {
+        let after = ((age - c.final_age() as f32) / c.linger() as f32).clamp(0., 1.);
+        let amp = if c.complete() {
             (1. - after).powi(2)
         } else {
             warm * warm * 0.72
@@ -648,7 +729,7 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
             polar(c.source, 0.63, c.yaw, 0.13)
         };
         halo(p, if c.kind == 3 { 3.4 } else { 1.9 }, col, amp * 0.87);
-        if c.kind == 2 && c.fired {
+        if c.kind == 2 && c.complete() {
             for j in 1..9 {
                 halo(mix(p, c.end, j as f32 / 9.), 0.94, col, amp * 0.47);
             }

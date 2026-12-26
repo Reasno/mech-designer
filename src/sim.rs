@@ -1,11 +1,75 @@
 use crate::{
     arena,
-    parts::{Design, Rng},
+    parts::{BurstKind, Design, Rng},
 };
 mod techniques;
 pub use techniques::{Cast, Impact, ImpactKind};
+pub use crate::parts::BurstKind as AwakenType;
+
+/// 觉醒通用层：伤害、受击减免与动作恢复。
+const BURST_DAMAGE: f32 = 1.15;
+const BURST_REDUCTION: f32 = 0.90;
+const BURST_RAGING_REDUCTION: f32 = 0.80;
+const BURST_RECOVERY_RATE: f32 = 1.25;
+const BURST_MOBILITY_SCALE: f32 = 1.20;
+const BURST_FUEL_SCALE: f32 = 0.75;
+const BURST_SHOOT_RATE: f32 = 1.25;
 pub const DT: f32 = 1. / 60.;
 pub const MAX_TICKS: u32 = 10800;
+const OPPONENT_AIM_TICKS: u32 = 18;
+const OPPONENT_TEAM_GAP_TICKS: u32 = 36;
+const GUARD_RECHARGE_DELAY: f32 = 0.32;
+const GUARD_BREAK_TIME: f32 = 0.42;
+const STEP_TIME: f32 = 0.16;
+const COUNTER_WINDOW: f32 = 0.85;
+const COUNTER_DAMAGE: f32 = 1.30;
+
+struct CombatStyle {
+    step_cost: f32,
+    dash_cost: f32,
+    shoot_move: f32,
+    guard_drain: f32,
+    guard_move: f32,
+    guard_load: f32,
+    guard_chip: f32,
+    melee_pressure: f32,
+}
+impl CombatStyle {
+    fn for_core(kind: BurstKind) -> Self {
+        match kind {
+            BurstKind::Mobility => Self {
+                step_cost: 15.,
+                dash_cost: 19.,
+                shoot_move: 0.74,
+                guard_move: 0.35,
+                guard_drain: 48.,
+                guard_load: 1.12,
+                guard_chip: 0.18,
+                melee_pressure: 1.,
+            },
+            BurstKind::Shooting => Self {
+                step_cost: 18.,
+                dash_cost: 22.,
+                shoot_move: 1.,
+                guard_move: 0.35,
+                guard_drain: 38.,
+                guard_load: 1.,
+                guard_chip: 0.14,
+                melee_pressure: 1.,
+            },
+            BurstKind::Raging => Self {
+                step_cost: 22.,
+                dash_cost: 25.,
+                shoot_move: 0.85,
+                guard_move: 0.58,
+                guard_drain: 30.,
+                guard_load: 0.80,
+                guard_chip: 0.10,
+                melee_pressure: 1.30,
+            },
+        }
+    }
+}
 #[derive(Copy, Clone, Default, Debug)]
 pub struct Cmd {
     pub x: f32,
@@ -32,7 +96,40 @@ pub enum Action {
     Step,
     Dash,
     Land,
+    Stagger,
+    GuardBreak,
     Down,
+}
+impl Action {
+    fn opponent_pause(self, duo: bool) -> Option<u32> {
+        let ticks = match self {
+            Self::Main => 70,
+            Self::Sub => 86,
+            Self::Melee => 92,
+            Self::Skill => 114,
+            _ => return None,
+        };
+        Some(ticks + if duo { 0 } else { 30 })
+    }
+}
+#[derive(Clone, Copy)]
+pub struct HitReaction {
+    pub duration: f32,
+    pub strength: f32,
+    pub direction: [f32; 2],
+}
+pub const MELEE: [MeleeBeat; 3] = [
+    MeleeBeat { hit: 5, link: 10, end: 15, reach: 1.65, damage: 45., drive: 1.1 },
+    MeleeBeat { hit: 5, link: 10, end: 16, reach: 1.8, damage: 55., drive: 1.6 },
+    MeleeBeat { hit: 8, link: 0, end: 21, reach: 2.05, damage: 85., drive: 3.5 },
+];
+pub struct MeleeBeat {
+    pub hit: u32,
+    link: u32,
+    pub end: u32,
+    pub reach: f32,
+    damage: f32,
+    drive: f32,
 }
 #[derive(Clone)]
 pub struct Bot {
@@ -57,6 +154,9 @@ pub struct Bot {
     pub respawn_hp: i32,
     pub protect: f32,
     pub guard: bool,
+    guard_recharge: f32,
+    guard_needs_release: bool,
+    pub counter: f32,
     pub hot: bool,
     pub flash: f32,
     pub shield: f32,
@@ -68,6 +168,11 @@ pub struct Bot {
     pub combo: u8,
     pub chain: f32,
     pub confirmed: bool,
+    pub melee_step: u8,
+    pub melee_born: u32,
+    melee_target: usize,
+    melee_buffered: bool,
+    melee_held: bool,
     pub aim_gen: u32,
     pub dx: f32,
     pub dz: f32,
@@ -79,17 +184,26 @@ pub struct Bot {
     windup: Option<(usize, u32)>,
     pub kills: u16,
     pub deaths: u16,
-    pub stagger: f32,
+    pub reaction: Option<HitReaction>,
     pub brain: Cmd,
+    opponent_ready_at: u32,
+    opponent_aim: Option<(usize, u32)>,
 }
 impl Bot {
     pub fn can_cast(&self) -> bool {
         self.alive()
+            && !self.guard
             && self.cd[3] <= 0.
-            && self.stagger <= 0.
             && !matches!(
                 self.act,
-                Action::Down | Action::Land | Action::Dash | Action::Step | Action::Skill
+                Action::Down
+                    | Action::Stagger
+                    | Action::GuardBreak
+                    | Action::Land
+                    | Action::Dash
+                    | Action::Step
+                    | Action::Melee
+                    | Action::Skill
             )
             && (self.act == Action::Idle || self.act == Action::Sub || self.burst > 0.)
     }
@@ -118,6 +232,9 @@ impl Bot {
             respawn_hp: max,
             protect: 0.,
             guard: false,
+            guard_recharge: 0.,
+            guard_needs_release: false,
+            counter: 0.,
             hot: false,
             flash: 0.,
             shield: 0.,
@@ -129,6 +246,11 @@ impl Bot {
             combo: 0,
             chain: 0.,
             confirmed: false,
+            melee_step: 0,
+            melee_born: 0,
+            melee_target: target,
+            melee_buffered: false,
+            melee_held: false,
             aim_gen: 0,
             dx: 0.,
             dz: 0.,
@@ -140,8 +262,10 @@ impl Bot {
             windup: None,
             kills: 0,
             deaths: 0,
-            stagger: 0.,
+            reaction: None,
             brain: Cmd::default(),
+            opponent_ready_at: 0,
+            opponent_aim: None,
         }
     }
     pub fn pos(&self) -> [f32; 3] {
@@ -149,6 +273,70 @@ impl Bot {
     }
     pub fn alive(&self) -> bool {
         self.hp > 0
+    }
+    pub fn burst_kind(&self) -> BurstKind {
+        self.d.burst_kind()
+    }
+    pub fn shot_recovery(&self, alt: bool) -> f32 {
+        match (self.burst_kind(), alt) {
+            (BurstKind::Shooting, false) => 0.11,
+            (BurstKind::Shooting, true) => 0.17,
+            (_, false) => 0.14,
+            (_, true) => 0.23,
+        }
+    }
+    fn style(&self) -> CombatStyle {
+        CombatStyle::for_core(self.burst_kind())
+    }
+    fn break_guard(&mut self, direction: [f32; 2], speed: f32) {
+        self.guard = false;
+        self.guard_needs_release = true;
+        self.guard_recharge = GUARD_RECHARGE_DELAY;
+        self.fuel = 0.;
+        self.hot = true;
+        self.recoil(HitReaction { duration: GUARD_BREAK_TIME, strength: 1., direction }, true, speed);
+        self.act = Action::GuardBreak;
+    }
+    /// 霸体觉醒：攻击动作中不吃僵直、不打断蓄力。
+    fn burst_super_armor(&self) -> bool {
+        self.burst > 0.
+            && self.burst_kind() == BurstKind::Raging
+            && matches!(
+                self.act,
+                Action::Main | Action::Sub | Action::Melee | Action::Skill
+            )
+    }
+    fn recover_action(&mut self) {
+        // 觉醒加快射击与位移的后隙；近战连段和大招蓄力由各自节拍计时，不在此加速。
+        let rate = if self.burst > 0.
+            && matches!(
+                self.act,
+                Action::Main | Action::Sub | Action::Step | Action::Dash | Action::Land
+            ) {
+            BURST_RECOVERY_RATE
+        } else {
+            1.
+        };
+        self.hold = (self.hold - DT * rate).max(0.);
+        if self.hold == 0. {
+            self.act = Action::Idle;
+            self.reaction = None;
+        }
+    }
+    fn recoil(&mut self, hit: HitReaction, translate: bool, speed: f32) {
+        if self.reaction.is_some() && self.hold > hit.duration {
+            return;
+        }
+        self.hold = hit.duration;
+        self.reaction = Some(hit);
+        if translate {
+            self.act = Action::Stagger;
+            self.guard = false;
+            self.counter = 0.;
+            self.confirmed = false;
+            [self.vx, self.vz] = hit.direction.map(|v| v * speed);
+            self.vy = self.vy.min(0.);
+        }
     }
 }
 #[derive(Clone)]
@@ -278,6 +466,10 @@ pub fn restore(max: i32, bank: i32, cost: i32) -> i32 {
 }
 pub struct Battle {
     pub drill: bool,
+    /// 教学/训练：敌方机体静止、不受伤，战斗不结算、不限时。
+    pub training: bool,
+    /// 旁观：所有机体（含 0 号槽）都由 AI 驱动，玩家只控制镜头。
+    pub spectate: bool,
     pub bots: Vec<Bot>,
     pub shots: Vec<Shot>,
     pub releases: Vec<Release>,
@@ -290,6 +482,7 @@ pub struct Battle {
     pub fx: Vec<Impact>,
     pub casts: Vec<Cast>,
     pub cue: u8,
+    opponent_team_ready_at: u32,
 }
 fn wrap(v: f32) -> f32 {
     (v + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
@@ -305,6 +498,10 @@ fn dec(v: &mut f32) {
     *v = (*v - DT).max(0.)
 }
 impl Battle {
+    pub fn is_training(&self) -> bool {
+        self.training
+    }
+
     pub fn new(map: usize, roster: Vec<Design>, seed: u64) -> Self {
         assert!(map < 3 && (roster.len() == 2 || roster.len() == 4));
         let half = roster.len() / 2;
@@ -326,9 +523,28 @@ impl Battle {
                 )
             })
             .collect();
+        Self::with_bots(map, bots, seed)
+    }
+    pub(crate) fn training(map: usize, roster: [Design; 3], seed: u64) -> Self {
+        let [player, first, second] = roster;
+        let mut battle = Self::with_bots(
+            map,
+            vec![
+                Bot::new(player, 0, 0., -2., 1),
+                Bot::new(first, 1, 0., 3.4, 0),
+                Bot::new(second, 1, 2.6, 4.8, 0),
+            ],
+            seed,
+        );
+        battle.training = true;
+        battle
+    }
+    fn with_bots(map: usize, bots: Vec<Bot>, seed: u64) -> Self {
         Self {
             map,
             drill: false,
+            training: false,
+            spectate: false,
             bots,
             shots: Vec::with_capacity(96),
             releases: Vec::with_capacity(24),
@@ -340,6 +556,7 @@ impl Battle {
             fx: Vec::with_capacity(32),
             casts: Vec::with_capacity(4),
             cue: 0,
+            opponent_team_ready_at: 0,
         }
     }
     fn enemies(&self, i: usize) -> Vec<usize> {
@@ -368,14 +585,13 @@ impl Battle {
         } else {
             -1.
         };
-        let mut z = if d > 8.0 {
-            0.95
-        } else if d < 3. {
-            -0.18
-        } else {
-            0.18
+        let (range, retreat, strafe, rush) = match b.burst_kind() {
+            BurstKind::Mobility => (7.7, 2.8, 0.88, 0.18),
+            BurstKind::Shooting => (8.5, 3.4, 0.82, 0.12),
+            BurstKind::Raging => (7.8, 2.2, 0.76, if t.guard { 0.68 } else { 0.22 }),
         };
-        let mut x = if d > 9. { -0.16 * side } else { -0.82 * side };
+        let mut z = if d > range { 0.95 } else if d < retreat { -0.32 } else { rush };
+        let mut x = if d > range + 1. { -0.16 * side } else { -strafe * side };
         if !sight {
             let flank = if b.x.abs() > 1. {
                 b.x.signum()
@@ -397,6 +613,12 @@ impl Battle {
             .shots
             .iter()
             .any(|s| s.target == i && s.wait <= 0. && (s.p[0] - b.x).hypot(s.p[2] - b.z) < 3.);
+        let style = b.style();
+        let step = threat && clock % 32 < 12 && !b.hot && b.fuel >= style.step_cost + 7.;
+        let guard = !step
+            && threat
+            && b.counter <= 0.
+            && ((b.fuel >= style.step_cost + 17. && !b.hot) || (b.guard && b.fuel > 12.));
         let ally = self
             .bots
             .iter()
@@ -434,9 +656,9 @@ impl Battle {
             },
             jump: (!sight && clock % 100 < 6) || clock % 210 < 6,
             rise: !sight && clock % 100 < 28,
-            dash: d > 11. && clock % 100 < 6,
-            step: threat && clock % 32 < 12,
-            guard: threat && clock % 32 >= 12,
+            dash: !threat && d > 11. && clock % 100 < 6,
+            step,
+            guard,
             lock: change,
             burst: b.meter >= 100.,
         }
@@ -462,10 +684,16 @@ impl Battle {
             }
         }
         let n = self.bots.len();
+        let paced = player.is_some() && !self.spectate && !self.training && !self.drill;
         for i in 0..n {
-            let mut c = if i == 0 && player.is_some() {
+            if self.training && i != 0 {
+                dec(&mut self.bots[i].flash);
+                self.bots[i].recover_action();
+                continue;
+            }
+            let mut c = if i == 0 && player.is_some() && !self.spectate {
                 player.unwrap()
-            } else if self.drill {
+            } else if self.drill || self.training {
                 Cmd::default()
             } else {
                 if self.tick % 6 == 1 {
@@ -496,17 +724,45 @@ impl Battle {
             }
             let t = self.bots[i].target;
             let pt = self.bots[t].pos();
+            let opponent = paced && self.bots[i].team != self.bots[0].team;
             let b = &mut self.bots[i];
             b.old = [b.x, b.y, b.z];
+            if opponent {
+                let wants_attack = c.shoot || c.sub || c.melee || c.skill;
+                if !wants_attack {
+                    b.opponent_aim = None;
+                } else if b.opponent_aim.is_none_or(|(target, _)| target != t) {
+                    b.opponent_aim = Some((t, self.tick));
+                }
+                let aimed = b
+                    .opponent_aim
+                    .is_some_and(|(_, since)| self.tick - since >= OPPONENT_AIM_TICKS);
+                let ready = aimed
+                    && self.tick >= b.opponent_ready_at
+                    && self.tick >= self.opponent_team_ready_at;
+                if !ready {
+                    c.shoot = false;
+                    c.sub = false;
+                    c.skill = false;
+                    c.burst = false;
+                    // Keep the remaining beats of a confirmed combo at their authored timing.
+                    c.melee &= b.act == Action::Melee;
+                }
+            }
+            let melee_pressed = c.melee && !b.melee_held;
+            b.melee_held = c.melee;
             let (fx, fz) = norm(pt[0] - b.x, pt[2] - b.z);
+            let shoot_burst =
+                b.burst > 0. && b.burst_kind() == BurstKind::Shooting;
             for (slot, cd) in b.cd.iter_mut().enumerate() {
-                *cd = (*cd
-                    - DT * if slot < 2 && b.overdrive > 0. {
-                        1.8
-                    } else {
-                        1.
-                    })
-                .max(0.);
+                let rate = if slot < 2 && b.overdrive > 0. {
+                    1.8
+                } else if slot < 2 && shoot_burst {
+                    BURST_SHOOT_RATE
+                } else {
+                    1.
+                };
+                *cd = (*cd - DT * rate).max(0.);
             }
             for v in [
                 &mut b.protect,
@@ -515,7 +771,8 @@ impl Battle {
                 &mut b.burst,
                 &mut b.shield_t,
                 &mut b.overdrive,
-                &mut b.stagger,
+                &mut b.guard_recharge,
+                &mut b.counter,
             ] {
                 dec(v)
             }
@@ -526,11 +783,12 @@ impl Battle {
             if b.chain == 0. {
                 b.combo = 0
             }
-            dec(&mut b.hold);
-            if b.hold == 0. {
-                b.act = Action::Idle
+            if !c.guard {
+                b.guard_needs_release = false;
             }
-            if c.burst && b.meter >= 100. && b.protect == 0. && b.act != Action::Down {
+            b.recover_action();
+            let mut reeling = matches!(b.act, Action::Stagger | Action::GuardBreak | Action::Down);
+            if c.burst && b.meter >= 100. && b.protect == 0. && !reeling {
                 b.meter = 0.;
                 b.burst = 6.;
                 b.fuel = (b.fuel + b.d.p(2).n("tank") * 0.5).min(b.d.p(2).n("tank"));
@@ -540,22 +798,43 @@ impl Battle {
             }
             let h = arena::floor(self.map, b.x, b.z, b.y);
             let grounded = b.y <= h + 0.025 && b.vy <= 0.;
-            let hard = matches!(b.act, Action::Land | Action::Down) || b.stagger > 0.;
+            let mut hard = reeling || b.act == Action::Land;
             if hard {
                 c = Cmd::default()
             }
             let goal = fx.atan2(fz);
             let turn = b.d.p(0).n("turn").to_radians() * DT;
-            b.yaw += wrap(goal - b.yaw).clamp(-turn, turn);
+            if !reeling {
+                b.yaw += wrap(goal - b.yaw).clamp(-turn, turn);
+            }
             let mov = c.x.hypot(c.z).max(1.);
             // Camera right is forward cross up: (-fz, 0, fx).
             let mut mx = (c.z * fx - c.x * fz) / mov;
             let mut mz = (c.z * fz + c.x * fx) / mov;
-            let free = b.act == Action::Idle || (b.burst > 0. && b.act != Action::Skill);
+            let free = b.act == Action::Idle
+                || (b.burst > 0. && !matches!(b.act, Action::Skill | Action::Melee));
             let cancel = free
                 || matches!(b.act, Action::Main | Action::Sub)
                 || (b.act == Action::Melee && b.confirmed && c.step);
-            if (c.step || c.dash) && cancel && !b.hot && b.fuel >= if c.step { 18. } else { 22. } {
+            let mobility = b.burst > 0. && b.burst_kind() == BurstKind::Mobility;
+            let fuel_scale = if mobility {
+                BURST_FUEL_SCALE
+            } else {
+                1.
+            };
+            let style = b.style();
+            let step_cost = style.step_cost * fuel_scale;
+            let dash_cost = style.dash_cost * fuel_scale;
+            let speed_scale = if mobility {
+                BURST_MOBILITY_SCALE
+            } else {
+                1.
+            };
+            if (c.step || c.dash)
+                && cancel
+                && !b.hot
+                && b.fuel >= if c.step { step_cost } else { dash_cost }
+            {
                 if mx.hypot(mz) < 0.05 {
                     mx = fx;
                     mz = fz
@@ -564,36 +843,68 @@ impl Battle {
                 b.dx = ax;
                 b.dz = az;
                 b.act = if c.step { Action::Step } else { Action::Dash };
-                b.hold = if c.step { 0.16 } else { 0.35 };
-                b.fuel -= if c.step { 18. } else { 22. };
+                b.hold = if c.step { STEP_TIME } else { 0.35 };
+                b.fuel -= if c.step { step_cost } else { dash_cost };
                 if c.step {
                     b.aim_gen = b.aim_gen.wrapping_add(1)
                 }
             }
-            if c.jump && grounded && !hard && !b.hot {
+            b.guard = c.guard && !b.guard_needs_release && !b.hot && b.act == Action::Idle;
+            if b.guard {
+                b.guard_recharge = GUARD_RECHARGE_DELAY;
+                b.fuel -= style.guard_drain * DT;
+                if b.fuel <= 0. {
+                    b.break_guard([-b.yaw.sin(), -b.yaw.cos()], 1.25);
+                    reeling = true;
+                    hard = true;
+                }
+            }
+            if c.jump && grounded && !hard && !b.hot && !b.guard {
                 b.vy = 5.8
             }
-            if c.rise && b.y < 4.8 && !b.hot && !hard && b.fuel > 0. {
+            if c.rise && b.y < 4.8 && !b.hot && !hard && !b.guard && b.fuel > 0. {
                 b.vy = (b.vy + 20. * DT).min(4.1);
-                b.fuel -= b.d.p(2).n("rise_cost") * DT
+                b.fuel -= b.d.p(2).n("rise_cost") * DT * fuel_scale
             }
             let (wx, wz) = if matches!(b.act, Action::Dash | Action::Step) {
                 let speed = if b.act == Action::Step {
-                    b.d.p(1).n("step") / 0.16
+                    b.d.p(1).n("step") / STEP_TIME
                 } else {
                     b.d.p(2).n("dash")
-                };
+                } * speed_scale;
                 (b.dx * speed, b.dz * speed)
+            } else if b.act == Action::Melee {
+                let beat = &MELEE[b.melee_step as usize];
+                let delta = [pt[0] - b.x, pt[2] - b.z];
+                let distance = delta[0].hypot(delta[1]);
+                if b.windup.is_some() && b.target == b.melee_target && distance > 1.12
+                    && self.tick - b.melee_born <= beat.hit
+                {
+                    let speed = ((distance - 1.12) / DT).min(5.4);
+                    (fx * speed, fz * speed)
+                } else {
+                    (0., 0.)
+                }
             } else {
                 let speed = if hard || b.act == Action::Skill {
                     0.
                 } else {
-                    b.d.p(1).n("speed") * if c.guard { 0.35 } else { 1. }
+                    b.d.p(1).n("speed")
+                        * if b.guard {
+                            style.guard_move
+                        } else if matches!(b.act, Action::Main | Action::Sub) {
+                            style.shoot_move
+                        } else {
+                            1.
+                        }
+                        * speed_scale
                 };
                 (mx * speed, mz * speed)
             };
-            let aa = if matches!(b.act, Action::Dash | Action::Step) {
+            let aa = if matches!(b.act, Action::Dash | Action::Step | Action::Melee) {
                 1000.
+            } else if reeling {
+                15.
             } else {
                 b.d.p(1).n("accel")
             };
@@ -609,13 +920,17 @@ impl Battle {
             }
             let floor = arena::floor(self.map, b.x, b.z, b.old[1].max(b.y));
             if b.y <= floor {
-                if !grounded && b.vy < -0.9 {
+                if !reeling && !grounded && b.vy < -0.9 {
                     b.act = Action::Land;
                     b.hold = b.d.p(1).n("landing") + if b.hot { 0.38 } else { 0. }
                 }
                 b.y = floor;
                 b.vy = 0.;
-                if b.act == Action::Idle && !c.rise {
+                if matches!(b.act, Action::Idle | Action::Stagger)
+                    && !c.rise
+                    && !b.guard
+                    && b.guard_recharge <= 0.
+                {
                     b.fuel = (b.fuel + b.d.p(2).n("charge") * DT).min(b.d.p(2).n("tank"));
                     if b.fuel >= 22. {
                         b.hot = false
@@ -627,8 +942,9 @@ impl Battle {
                 b.fuel = 0.
             }
             b.phase += b.vx.hypot(b.vz) * DT * 4.;
-            b.guard = c.guard && !hard && matches!(b.act, Action::Idle);
+            b.guard &= b.act == Action::Idle;
             if hard
+                || b.guard
                 || matches!(
                     b.act,
                     Action::Step | Action::Dash | Action::Down | Action::Land
@@ -636,33 +952,78 @@ impl Battle {
             {
                 continue;
             }
-            if c.skill && b.can_cast() {
-                self.special(i)
-            } else if c.melee && b.cd[2] <= 0. && free {
-                self.strike(i)
+            let started = if b.act == Action::Melee {
+                b.melee_buffered |= melee_pressed;
+                let beat = &MELEE[b.melee_step as usize];
+                if beat.link > 0
+                    && b.confirmed
+                    && (c.melee || b.melee_buffered)
+                    && self.tick - b.melee_born >= beat.link
+                    && b.target == b.melee_target
+                    && self.bots[t].alive()
+                {
+                    self.strike_step(i, self.bots[i].melee_step + 1);
+                }
+                None
+            } else if c.skill && b.can_cast() {
+                self.special(i);
+                Some(Action::Skill)
+            } else if c.melee
+                && b.cd[2] <= 0.
+                && free
+                && (melee_pressed
+                    || ((pt[0] - b.x).hypot(pt[2] - b.z) <= MELEE[0].reach + 0.45
+                        && (pt[1] - b.pos()[1]).abs() < 1.05
+                        && arena::clear(self.map, b.pos(), pt)))
+            {
+                self.strike(i);
+                Some(Action::Melee)
             } else if c.sub && b.cd[1] <= 0. && (free || b.act == Action::Main) {
-                self.fire(i, true)
+                self.fire(i, true);
+                Some(Action::Sub)
             } else if c.shoot && b.cd[0] <= 0. && free {
-                self.fire(i, false)
+                self.fire(i, false);
+                Some(Action::Main)
+            } else {
+                None
+            };
+            if opponent {
+                if let Some(pause) = started.and_then(|action| action.opponent_pause(n == 4)) {
+                    self.bots[i].opponent_ready_at = self.tick + pause;
+                    self.opponent_team_ready_at = self.tick + OPPONENT_TEAM_GAP_TICKS;
+                }
             }
         }
         self.advance_casts();
         self.projectiles();
-        for i in 0..n {
-            if let Some((j, id)) = self.bots[i].windup {
-                if !self.bots[i].alive() || self.bots[i].act != Action::Melee {
+        // Resolve swings that connect on the same tick together so either fighter can trade.
+        let mut contacts = [None; 4];
+        for (i, contact) in contacts.iter_mut().enumerate().take(n) {
+            let b = &self.bots[i];
+            if let Some((j, id)) = b.windup {
+                let beat = &MELEE[b.melee_step as usize];
+                if !b.alive() || b.act != Action::Melee || b.target != j {
                     self.bots[i].windup = None
-                } else if self.tick * 4 >= id + 20 {
-                    self.bots[i].windup = None;
+                } else if self.tick - b.melee_born >= beat.hit {
                     if self.bots[j].alive()
-                        && dist(&self.bots[i], &self.bots[j]) <= 1.8
-                        && (self.bots[i].y - self.bots[j].y).abs() < 1.0
-                        && arena::clear(self.map, self.bots[i].pos(), self.bots[j].pos())
+                        && dist(b, &self.bots[j]) <= beat.reach
+                        && (b.y - self.bots[j].y).abs() < 1.0
+                        && arena::clear(self.map, b.pos(), self.bots[j].pos())
                     {
-                        self.bots[i].confirmed = self.hit(i, j, 70., id);
+                        *contact = Some((i, j, id, beat));
                     }
+                    self.bots[i].windup = None;
                 }
             }
+        }
+        for (i, j, id, beat) in contacts.into_iter().flatten() {
+            let confirmed = self.hit_direct(i, j, beat.damage, id, Some(beat));
+            if self.bots[i].act == Action::Melee {
+                self.bots[i].confirmed = confirmed;
+            }
+        }
+        if self.training {
+            return;
         }
         self.settle();
         if self.outcome.is_none() && self.tick >= MAX_TICKS {
@@ -723,6 +1084,10 @@ impl Battle {
         b.vx = 0.;
         b.vz = 0.;
         b.hot = false;
+        b.guard = false;
+        b.guard_recharge = 0.;
+        b.guard_needs_release = false;
+        b.counter = 0.;
         b.protect = 1.;
         b.shield = 0.;
         b.shield_t = 0.;
@@ -730,30 +1095,38 @@ impl Battle {
         b.overdrive = 0.;
         b.combo = 0;
         b.chain = 0.;
-        b.stagger = 0.;
+        b.reaction = None;
+        b.windup = None;
+        b.melee_buffered = false;
         b.hold = 0.;
         b.act = Action::Idle;
         b.cd = [0.; 4];
+        b.opponent_aim = None;
         b.aim_gen += 1;
     }
     fn strike(&mut self, i: usize) {
+        self.strike_step(i, 0);
+    }
+    fn strike_step(&mut self, i: usize, step: u8) {
         let j = self.bots[i].target;
         let p = self.bots[j].pos();
+        let beat = &MELEE[step as usize];
         let b = &mut self.bots[i];
         let d = (p[0] - b.x).hypot(p[2] - b.z);
-        b.cd[2] = 0.37;
+        b.cd[2] = if step == 2 { 0.48 } else { 0.37 };
         b.act = Action::Melee;
-        b.hold = 0.25;
+        b.hold = beat.end as f32 * DT;
         b.protect = 0.;
+        b.guard = false;
         b.confirmed = false;
-        if d < 2.25 && (b.y + 0.62 - p[1]).abs() < 1.05 && arena::clear(self.map, b.pos(), p) {
-            let (dx, dz) = norm(p[0] - b.x, p[2] - b.z);
-            let l = (d - 1.12).clamp(0., 0.45);
-            (b.x, b.z) = arena::move_axis(self.map, b.x, b.y, b.z, dx * l, dz * l);
-            if (p[0] - b.x).hypot(p[2] - b.z) <= 1.8 {
-                self.bots[i].windup = Some((j, self.tick * 4 + i as u32));
-            }
-        }
+        b.melee_step = step;
+        b.melee_born = self.tick;
+        b.melee_target = j;
+        b.melee_buffered = false;
+        b.windup = (d <= beat.reach + 0.45
+            && (b.y + 0.62 - p[1]).abs() < 1.05
+            && arena::clear(self.map, b.pos(), p))
+            .then_some((j, self.tick * 4 + i as u32));
     }
     fn fire(&mut self, i: usize, alt: bool) {
         let j = self.bots[i].target;
@@ -763,10 +1136,12 @@ impl Battle {
         let a = b.d.p(3);
         let k = b.d.parts[3];
         let p = b.pos();
-        let dmg = a.n(if alt { "sub_damage" } else { "damage" });
+        let dmg = a.n(if alt { "sub_damage" } else { "damage" })
+            * if b.counter > 0. { COUNTER_DAMAGE } else { 1. };
+        b.counter = 0.;
         b.cd[alt as usize] = a.n(if alt { "sub_cd" } else { "cooldown" });
         b.act = if alt { Action::Sub } else { Action::Main };
-        b.hold = if alt { 0.23 } else { 0.14 };
+        b.hold = b.shot_recovery(alt);
         b.protect = 0.;
         let count = match (k, alt) {
             (1, _) | (3, true) | (5, false) => 3,
@@ -781,7 +1156,8 @@ impl Battle {
         } else {
             b.yaw
         };
-        let sp = if k == 3 { 38. } else { 19. };
+        let sp = (if k == 3 { 38. } else { 19. })
+            * if b.burst_kind() == BurstKind::Shooting { 1.08 } else { 1. };
         let vy = if red {
             (tgt[1] - p[1]) / d.max(0.5) * sp
         } else {
@@ -957,32 +1333,84 @@ impl Battle {
             true
         });
         for (i, j, d, id, p, v) in hits {
-            self.hit_at(i, j, d, id, p, v);
+            self.hit_at(i, j, d, id, p, v, false);
         }
         for (p, v) in ric {
             self.impact(p, 2, ImpactKind::Chip, v, None)
         }
     }
+    #[cfg(test)]
     fn hit(&mut self, i: usize, j: usize, d: f32, id: u32) -> bool {
+        self.hit_direct(i, j, d, id, None)
+    }
+    fn hit_direct(&mut self, i: usize, j: usize, d: f32, id: u32, beat: Option<&MeleeBeat>) -> bool {
         let p = self.bots[j].pos();
         let from = self.bots[i].pos();
-        self.hit_at(i, j, d, id, p, std::array::from_fn(|n| p[n] - from[n]))
+        self.resolve_hit(i, j, d, id, p, std::array::from_fn(|n| p[n] - from[n]), true, beat)
     }
     fn hit_at(
         &mut self,
         i: usize,
         j: usize,
-        mut d: f32,
+        d: f32,
         id: u32,
         p: [f32; 3],
         dir: [f32; 3],
+        direct: bool,
+    ) -> bool {
+        self.resolve_hit(i, j, d, id, p, dir, direct, None)
+    }
+    fn resolve_hit(
+        &mut self, i: usize, j: usize, mut d: f32, id: u32, p: [f32; 3],
+        dir: [f32; 3], direct: bool, beat: Option<&MeleeBeat>,
     ) -> bool {
         if !self.bots[j].alive() || self.bots[j].protect > 0. || self.bots[j].act == Action::Down {
             return false;
         }
+        if self.bots[i].burst > 0. {
+            d *= BURST_DAMAGE;
+        }
+        let victim_burst = self.bots[j].burst > 0.;
+        let victim_kind = self.bots[j].burst_kind();
         let attacker = self.bots[i].pos();
+        let victim = &self.bots[j];
+        let (dx, dz) = if dir[0].hypot(dir[2]) > 0.01 {
+            norm(dir[0], dir[2])
+        } else {
+            norm(victim.x - attacker[0], victim.z - attacker[2])
+        };
+        let (duration, strength) = if let Some(beat) = beat {
+            (0.17 + beat.drive * 0.03, 0.40 + beat.drive * 0.17)
+        } else if direct {
+            (0.23, 1.)
+        } else if d >= 75. {
+            (0.18, 0.78)
+        } else if d >= 40. {
+            (0.15, 0.55)
+        } else {
+            (0.10, 0.25)
+        };
+        let stability = 1. - (victim.d.p(0).n("armor") - 2.) * 0.03;
+        let reaction = HitReaction {
+            duration: duration * stability,
+            strength: strength * stability,
+            direction: [dx, dz],
+        };
+        if self.training && j != 0 && d > 0. {
+            self.bots[j].recoil(reaction, false, 0.);
+            self.impact(p, self.bots[i].team, ImpactKind::Hit, dir, Some((i, j)));
+            self.cue = self.cue.max(2);
+            return true;
+        }
         let b = &mut self.bots[j];
-        let front = wrap((attacker[0] - b.x).atan2(attacker[2] - b.z) - b.yaw).abs() < 1.40;
+        if victim_burst {
+            d *= if victim_kind == BurstKind::Raging {
+                BURST_RAGING_REDUCTION
+            } else {
+                BURST_REDUCTION
+            };
+        }
+        let front = -dx * b.yaw.sin() - dz * b.yaw.cos() > 1.40_f32.cos();
         let owner = b.shielding;
         if b.shield > 0. {
             let s = b.shield.min(d);
@@ -994,16 +1422,27 @@ impl Battle {
                 }
             }
         }
+        let melee_pressure = beat.map_or(1., |m| {
+            let swing = if m.drive >= 3. { 1.9 } else { 1.45 };
+            swing * self.bots[i].style().melee_pressure
+        });
         let b = &mut self.bots[j];
-        let guarded = front && b.guard && b.fuel >= 6.;
-        if guarded {
-            b.fuel -= 6.;
-            d *= 0.12
-        }
         if d <= 0. {
             let team = b.team;
             self.impact(p, team, ImpactKind::Block, dir, Some((i, j)));
             return false;
+        }
+        let style = b.style();
+        let guard_load = (5. + d * 0.17) * style.guard_load * melee_pressure;
+        let guard_contact = front && b.guard;
+        let guard_broken = guard_contact && b.fuel <= guard_load;
+        let guarded = guard_contact && !guard_broken;
+        if guarded {
+            b.fuel -= guard_load;
+            if victim_kind == BurstKind::Raging && d >= 18. {
+                b.counter = COUNTER_WINDOW;
+            }
+            d *= style.guard_chip;
         }
         let dmg = (d
             * (1. - b.d.p(0).n("armor") / 100.)
@@ -1013,23 +1452,44 @@ impl Battle {
         let paid = b.hp.min(dmg);
         b.hp -= paid;
         b.flash = 0.12;
-        b.chain = 0.55;
-        b.combo += 1;
-        b.stagger = 0.045;
-        b.meter = (b.meter + paid as f32 * 0.14).min(100.);
-        if b.combo >= 4 {
-            b.act = Action::Down;
-            b.hold = 0.58;
-            b.combo = 0
+        // 觉醒期间不积攒觉醒槽，避免整段觉醒内回满后连续释放。
+        if b.burst <= 0. {
+            b.meter = (b.meter + paid as f32 * 0.14).min(100.);
         }
         let effect = paid as f32 / b.max as f32 * b.d.cost() as f32;
         let ko = b.hp == 0;
-        let rescue = b.windup.filter(|(victim, _)| *victim != i);
+        let armored = b.burst_super_armor();
+        let rescue = if armored && !ko {
+            // 霸体觉醒：掉血但不产生僵直，也不打断近战与大招。
+            None
+        } else if !guarded || ko {
+            let speed = beat.map_or(1.05 + 2.45 * reaction.strength, |m| m.drive * stability);
+            if guard_broken {
+                b.break_guard([dx, dz], speed.max(2.));
+            } else {
+                b.recoil(reaction, true, speed);
+            }
+            b.chain = 0.55;
+            b.combo += 1;
+            if b.combo >= 4 {
+                b.act = Action::Down;
+                b.hold = 0.58;
+                b.reaction = None;
+                b.combo = 0;
+            }
+            // Keep rounds already in flight; cancel rounds still waiting to leave the weapon.
+            self.shots.retain(|s| s.owner != j || s.age > 0.);
+            b.windup.take().filter(|(victim, _)| *victim != i)
+        } else {
+            None
+        };
         self.impact(
             p,
             self.bots[if guarded && !ko { j } else { i }].team,
             if ko {
                 ImpactKind::Break
+            } else if guard_broken {
+                ImpactKind::GuardBreak
             } else if guarded {
                 ImpactKind::Block
             } else {
@@ -1038,22 +1498,21 @@ impl Battle {
             dir,
             Some((i, j)),
         );
-        self.cue = if ko { 4 } else { 2 };
+        self.cue = self.cue.max(if ko { 4 } else if guarded { 0 } else { 2 });
         let a = &mut self.bots[i];
         a.contribution += effect;
-        a.meter = (a.meter + paid as f32 * 0.09).min(100.);
+        if a.burst <= 0. {
+            a.meter = (a.meter + paid as f32 * 0.09).min(100.);
+        }
         if let Some((_, attack)) = rescue {
             if a.support_events.insert(attack) {
                 a.supports = a.supports.saturating_add(1);
             }
-            self.bots[j].windup = None;
-            self.bots[j].act = Action::Idle;
-            self.bots[j].hold = 0.
         }
         if ko {
             self.bots[i].kills += 1
         }
-        true
+        !guarded
     }
     pub fn settle(&mut self) {
         for team in 0..2 {
@@ -1096,6 +1555,52 @@ impl Battle {
 mod contact_tests {
     use super::*;
     use crate::parts::DB;
+    #[test]
+    fn human_opponents_leave_openings_and_do_not_start_in_unison() {
+        for duo in [false, true] {
+            let d = DB.presets[1].clone();
+            let mut b = Battle::new(0, vec![d; if duo { 4 } else { 2 }], 81);
+            let mut starts = [0; 4];
+            let mut team_last = None;
+            for _ in 0..600 {
+                let before: Vec<_> = b.bots.iter().map(|u| u.opponent_ready_at).collect();
+                b.advance(Some(Cmd { shoot: true, ..Cmd::default() }));
+                for (i, u) in b.bots.iter().enumerate() {
+                    if u.team == 0 {
+                        assert_eq!(u.opponent_ready_at, 0);
+                    } else if u.opponent_ready_at != before[i] {
+                        assert!(b.tick >= before[i]);
+                        assert!(b.tick >= 1 + OPPONENT_AIM_TICKS);
+                        if let Some(last) = team_last {
+                            assert!(b.tick - last >= OPPONENT_TEAM_GAP_TICKS);
+                        }
+                        starts[i] += 1;
+                        team_last = Some(b.tick);
+                    }
+                }
+            }
+            assert!(starts.iter().sum::<usize>() >= 3, "the enemy must still take shots");
+            if duo {
+                assert!(starts[2] > 0 && starts[3] > 0);
+            }
+        }
+    }
+    #[test]
+    fn spectator_camera_input_does_not_change_ai_combat() {
+        let roster = DB.presets.to_vec();
+        let matchup = vec![roster[0].clone(), roster[1].clone()];
+        let mut ordinary = Battle::new(0, matchup.clone(), 17);
+        let mut watched = Battle::new(0, matchup, 17);
+        watched.spectate = true;
+        for _ in 0..900 {
+            ordinary.advance(None);
+            watched.advance(Some(Cmd { shoot: true, ..Cmd::default() }));
+            assert_eq!(ordinary.bank, watched.bank);
+            for (a, b) in ordinary.bots.iter().zip(&watched.bots) {
+                assert_eq!((a.pos(), a.hp, a.act, a.cd), (b.pos(), b.hp, b.act, b.cd));
+            }
+        }
+    }
     fn duel() -> Battle {
         let mut b = Battle::new(0, vec![DB.presets[0].clone(); 4], 7);
         for (i, a) in b.bots.iter_mut().enumerate() {
@@ -1133,17 +1638,345 @@ mod contact_tests {
         b.bots[0].yaw = 0.;
         b.hit(2, 0, 70., 1);
         assert_eq!(b.fx.last().unwrap().kind, ImpactKind::Block);
+        assert_eq!(b.bots[0].act, Action::Idle);
+        assert!(b.bots[0].guard);
         let front = hp - b.bots[0].hp;
         let hp = b.bots[0].hp;
         b.bots[0].yaw = std::f32::consts::PI;
         b.bots[0].combo = 0;
         b.hit(2, 0, 70., 2);
         assert_eq!(b.fx.last().unwrap().kind, ImpactKind::Hit);
+        assert_eq!(b.bots[0].act, Action::Stagger);
         assert!(hp - b.bots[0].hp > front * 5);
         b.bots[0].act = Action::Down;
         let old = b.bots[2].contribution;
         assert!(!b.hit(2, 0, 400., 3));
         assert_eq!(old, b.bots[2].contribution);
+    }
+    #[test]
+    fn sustained_guard_spends_fuel_and_requires_release_after_a_break() {
+        let guard = Cmd { guard: true, shoot: true, ..Cmd::default() };
+        for (core, first, last) in [(0, 99, 101), (2, 125, 127), (5, 159, 161)] {
+            let mut b = duel();
+            b.drill = true;
+            let u = &mut b.bots[0];
+            u.d.parts[0] = core;
+            u.fuel = 80.;
+            let mut broke = None;
+            for n in 1..=last {
+                b.advance(Some(guard));
+                if b.bots[0].act == Action::GuardBreak {
+                    broke = Some(n);
+                    break;
+                }
+                assert!(b.bots[0].guard);
+            }
+            assert!((first..=last).contains(&broke.unwrap()));
+            assert!(b.shots.is_empty(), "guard and fire must not coexist");
+            assert_eq!(b.bots[0].fuel, 0.);
+            for _ in 0..150 {
+                b.advance(Some(Cmd { shoot: false, ..guard }));
+                assert!(!b.bots[0].guard);
+            }
+            assert_eq!(b.bots[0].fuel, b.bots[0].d.p(2).n("tank"));
+            b.advance(Some(Cmd::default()));
+            b.advance(Some(guard));
+            assert!(b.bots[0].guard);
+        }
+    }
+    #[test]
+    fn guard_reserve_must_cover_the_entire_impact_and_recharge_waits_until_release() {
+        let guard = Cmd { guard: true, ..Cmd::default() };
+        let mut b = duel();
+        b.drill = true;
+        for _ in 0..15 {
+            b.advance(Some(guard));
+        }
+        let remaining = b.bots[0].fuel;
+        for _ in 0..18 {
+            b.advance(Some(Cmd::default()));
+            assert_eq!(b.bots[0].fuel, remaining);
+        }
+        b.advance(Some(Cmd::default()));
+        b.advance(Some(Cmd::default()));
+        assert!(b.bots[0].fuel > remaining);
+
+        b.advance(Some(guard));
+        let fuel = b.bots[0].fuel;
+        assert!(!b.hit(2, 0, 20., 1));
+        assert!(b.bots[0].guard && b.bots[0].fuel < fuel);
+        b.bots[0].fuel = 10.;
+        let hp = b.bots[0].hp;
+        assert!(b.hit_direct(2, 0, MELEE[2].damage, 2, Some(&MELEE[2])));
+        assert!(hp - b.bots[0].hp > 60);
+        assert_eq!(b.bots[0].act, Action::GuardBreak);
+        assert_eq!(b.fx.last().unwrap().kind, ImpactKind::GuardBreak);
+        b.advance(Some(Cmd { step: true, burst: true, shoot: true, ..guard }));
+        assert_eq!(b.bots[0].act, Action::GuardBreak);
+        assert!(!b.bots[0].can_cast());
+    }
+    #[test]
+    fn core_roles_change_defense_mobility_and_fire_without_awakening() {
+        let mut block = [0; 3];
+        let mut block_cost = [0.; 3];
+        let mut step = [0.; 3];
+        let mut recovery = [0.; 3];
+        for (i, core) in [0, 2, 5].into_iter().enumerate() {
+            let mut b = duel();
+            b.drill = true;
+            b.bots[0].d.parts[0] = core;
+            let hp = b.bots[0].hp;
+            let fuel = b.bots[0].fuel;
+            b.bots[0].guard = true;
+            assert!(!b.hit(2, 0, 70., 1));
+            block[i] = hp - b.bots[0].hp;
+            block_cost[i] = fuel - b.bots[0].fuel;
+            let fuel = b.bots[0].fuel;
+            b.advance(Some(Cmd { x: 1., step: true, ..Cmd::default() }));
+            step[i] = fuel - b.bots[0].fuel;
+            b.fire(0, true);
+            recovery[i] = b.bots[0].hold;
+        }
+        assert!(block[0] > block[1] && block[1] > block[2]);
+        assert!(block_cost[0] > block_cost[1] && block_cost[1] > block_cost[2]);
+        assert_eq!(step, [15., 18., 22.]);
+        assert!(recovery[1] < recovery[0] && recovery[1] < recovery[2]);
+    }
+    #[test]
+    fn heavy_guard_sets_up_one_counter_volley() {
+        let mut b = duel();
+        b.drill = true;
+        b.bots[0].d.parts[0] = 5;
+        b.bots[0].guard = true;
+        b.bots[0].fuel = 80.;
+        assert!(!b.hit(2, 0, 55., 1));
+        assert!((b.bots[0].counter - 0.85).abs() < 1e-3);
+        let base = b.bots[0].d.p(3).n("damage");
+        b.advance(Some(Cmd { shoot: true, ..Cmd::default() }));
+        assert_eq!(b.bots[0].counter, 0.);
+        assert!((b.shots.iter().map(|s| s.damage).sum::<f32>() - base * 1.3).abs() < 0.01);
+        b.shots.clear();
+        b.fire(0, false);
+        assert!((b.shots.iter().map(|s| s.damage).sum::<f32>() - base).abs() < 0.01);
+    }
+    #[test]
+    fn confirmed_melee_links_held_or_buffered_inputs_and_finishes_with_a_heavier_hit() {
+        for held in [false, true] {
+            let mut b = duel();
+            b.drill = true;
+            let mut hits = Vec::new();
+            for frame in 1..=43 {
+                let hp = b.bots[2].hp;
+                b.advance(Some(Cmd {
+                    melee: held || matches!(frame, 1 | 4 | 14),
+                    ..Cmd::default()
+                }));
+                if b.bots[2].hp < hp {
+                    assert_eq!(b.bots[2].act, Action::Stagger);
+                    hits.push((b.bots[0].melee_step, hp - b.bots[2].hp, b.bots[2].vz));
+                }
+            }
+            assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 1, 2]);
+            assert!(hits[2].1 > hits[0].1 && hits[2].1 > hits[1].1);
+            assert!(hits[2].2 > hits[1].2 && hits[1].2 > hits[0].2);
+        }
+    }
+    #[test]
+    fn guard_whiff_and_incoming_hit_each_stop_melee_links() {
+        let press = Cmd { melee: true, ..Cmd::default() };
+        for whiff in [false, true] {
+            let mut b = duel();
+            b.drill = true;
+            if whiff {
+                b.bots[2].z = 4.;
+            }
+            for frame in 1..=22 {
+                b.advance(Some(press));
+                if !whiff && frame == 7 {
+                    assert!(b.bots[0].confirmed);
+                    assert!(b.hit(3, 0, 45., 301));
+                }
+                assert_eq!(b.bots[0].melee_step, 0);
+            }
+        }
+        let mut b = duel();
+        b.drill = true;
+        b.bots[2].target = 0;
+        b.strike(2);
+        for _ in 0..MELEE[0].hit {
+            b.advance(Some(Cmd { guard: true, ..Cmd::default() }));
+        }
+        assert_eq!(b.fx.last().unwrap().kind, ImpactKind::Block);
+        assert!(!b.bots[2].confirmed);
+    }
+    #[test]
+    fn melee_breaks_boost_and_blocks_player_actions_until_recovery() {
+        let mut b = duel();
+        b.drill = true;
+        let player = &mut b.bots[0];
+        player.act = Action::Dash;
+        player.hold = 0.30;
+        player.vx = 8.;
+        player.y = 0.02;
+        player.vy = -2.;
+        player.meter = 100.;
+        assert!(b.hit(2, 0, 70., 1));
+
+        let pressed = Cmd {
+            x: 1.,
+            jump: true,
+            rise: true,
+            step: true,
+            guard: true,
+            shoot: true,
+            melee: true,
+            skill: true,
+            burst: true,
+            ..Cmd::default()
+        };
+        let yaw = b.bots[0].yaw;
+        for _ in 0..13 {
+            b.advance(Some(pressed));
+            let player = &b.bots[0];
+            assert_eq!(player.act, Action::Stagger);
+            assert_eq!(player.yaw, yaw);
+            assert_eq!(player.meter, 100.);
+            assert_eq!(player.aim_gen, 0);
+            assert!(!player.guard && !player.can_cast());
+            assert!(b.shots.is_empty() && b.casts.is_empty());
+        }
+        assert!(b.bots[0].z < -0.22);
+        assert_eq!(b.bots[0].y, 0.);
+        b.advance(Some(pressed));
+        assert_eq!(b.bots[0].act, Action::Step);
+        assert!(b.bots[0].burst > 0.);
+        assert!(b.bots[0].reaction.is_none());
+    }
+    fn mixed_duel() -> Battle {
+        let p = &DB.presets;
+        let mut b = Battle::new(0, vec![p[0].clone(), p[2].clone(), p[1].clone(), p[0].clone()], 7);
+        for (i, a) in b.bots.iter_mut().enumerate() {
+            a.x = 0.;
+            a.z = if i < 2 { 0. } else { 1.3 };
+            a.y = 0.;
+            a.target = if i < 2 { 2 } else { 1 };
+        }
+        b
+    }
+    #[test]
+    fn burst_kind_follows_core_archetype() {
+        use crate::parts::{BurstKind, Design};
+        let expected = [
+            BurstKind::Mobility,
+            BurstKind::Mobility,
+            BurstKind::Shooting,
+            BurstKind::Shooting,
+            BurstKind::Raging,
+            BurstKind::Raging,
+        ];
+        for core in 0..6u8 {
+            assert_eq!(
+                Design::from_code(core as usize * 6usize.pow(4)).burst_kind(),
+                expected[core as usize]
+            );
+        }
+    }
+    #[test]
+    fn burst_deals_more_damage_and_stops_meter_gain_while_active() {
+        let mut b = mixed_duel();
+        b.drill = true;
+        b.bots[2].burst = 6.;
+        b.bots[0].burst = 6.;
+        let hp = b.bots[0].hp;
+        assert!(b.hit(2, 0, 100., 1));
+        // 100 * 觉醒增伤 1.15 * 机动型受击 0.90 * 装甲 0.98 ≈ 101
+        assert_eq!(hp - b.bots[0].hp, 101);
+        assert_eq!(b.bots[0].meter, 0.);
+        assert_eq!(b.bots[2].meter, 0.);
+    }
+    #[test]
+    fn raging_burst_reduces_damage_and_keeps_the_attack_action() {
+        let mut b = mixed_duel();
+        b.drill = true;
+        let victim = &mut b.bots[1];
+        victim.burst = 6.;
+        victim.act = Action::Main;
+        victim.hold = 0.4;
+        victim.windup = Some((77, 1));
+        let hp = victim.hp;
+        assert!(b.hit(2, 1, 100., 2));
+        // 100 * 霸体减伤 0.80 * 堡垒舱装甲 0.87 ≈ 70
+        assert_eq!(hp - b.bots[1].hp, 70);
+        assert_eq!(b.bots[1].act, Action::Main);
+        assert!(b.bots[1].reaction.is_none());
+        assert_eq!(b.bots[1].windup, Some((77, 1)));
+        // 未开觉醒的同装甲机体吃满僵直。
+        let mut plain = mixed_duel();
+        plain.drill = true;
+        plain.bots[1].act = Action::Main;
+        plain.bots[1].hold = 0.4;
+        assert!(plain.hit(2, 1, 100., 3));
+        assert_eq!(plain.bots[1].act, Action::Stagger);
+    }
+    #[test]
+    fn shooting_burst_recharges_main_and_sub_cooldowns_faster() {
+        let mut b = mixed_duel();
+        b.drill = true;
+        b.bots[2].burst = 6.;
+        b.bots[2].cd = [1.; 4];
+        b.advance(Some(Cmd::default()));
+        assert!((b.bots[2].cd[0] - (1. - 1.25 * DT)).abs() < 1e-5);
+        assert!((b.bots[2].cd[1] - (1. - 1.25 * DT)).abs() < 1e-5);
+        // 近战与大招冷却不吃射击觉醒。
+        assert!((b.bots[2].cd[2] - (1. - DT)).abs() < 1e-5);
+        assert!((b.bots[2].cd[3] - (1. - DT)).abs() < 1e-5);
+    }
+    #[test]
+    fn mobility_burst_makes_steps_cheaper_and_faster() {
+        let run = |burst: bool| {
+            let mut b = mixed_duel();
+            b.drill = true;
+            if burst {
+                b.bots[0].burst = 6.;
+            }
+            let fuel = b.bots[0].fuel;
+            let x = b.bots[0].x;
+            b.advance(Some(Cmd {
+                x: 1.,
+                step: true,
+                ..Cmd::default()
+            }));
+            (fuel - b.bots[0].fuel, (b.bots[0].x - x).abs())
+        };
+        let (cost, moved) = run(false);
+        let (fast_cost, fast_moved) = run(true);
+        assert!((cost - 15.).abs() < 1e-3);
+        assert!((fast_cost / cost - 0.75).abs() < 1e-3);
+        assert!((fast_moved / moved - 1.2).abs() < 0.02);
+    }
+    #[test]
+    fn incoming_hits_cancel_windups_but_leave_fired_rounds() {
+        let mut b = duel();
+        b.bots[0].z = -5.;
+        b.bots[0].d.parts[3] = 0;
+        b.fire(0, false);
+        b.projectiles();
+        b.fire(0, true);
+        b.special(0);
+        assert_eq!(b.shots.len(), 2);
+        assert_eq!(b.casts.len(), 1);
+
+        let pos = b.bots[0].pos();
+        assert!(b.hit_at(2, 0, 25., 1, pos, [0., 0., -1.], false));
+        b.advance_casts();
+        assert!(b.casts.is_empty());
+        assert_eq!(b.shots.len(), 1);
+        assert!(b.shots[0].age > 0. && !b.shots[0].alt);
+        for id in 2..=4 {
+            assert!(b.hit_at(2, 0, 25., id, pos, [0., 0., -1.], false));
+        }
+        assert_eq!(b.bots[0].act, Action::Down);
+        assert!(!b.hit(2, 0, 70., 5));
     }
     #[test]
     fn old_projectiles_lose_guidance_after_step_but_remain_collidable() {
@@ -1213,5 +2046,27 @@ mod contact_tests {
         let e = &b.releases[0];
         assert!(e.born >= 20 && e.alt && e.kind == 0);
         assert_eq!(e.p, emitter(&b.bots[0], 0));
+    }
+    #[test]
+    fn practice_targets_stand_still_and_ignore_damage_and_time_limit() {
+        let roster = std::array::from_fn(|i| DB.presets[i].clone());
+        let mut b = Battle::training(0, roster, 7);
+        let spots: Vec<[f32; 3]> = b.bots[1..].iter().map(|bot| bot.pos()).collect();
+        let hp: Vec<i32> = b.bots[1..].iter().map(|bot| bot.hp).collect();
+        for _ in 0..MAX_TICKS + 1 {
+            b.advance(Some(Cmd::default()));
+        }
+        assert_eq!(b.tick, MAX_TICKS + 1);
+        assert_eq!(b.outcome, None);
+        for (i, bot) in b.bots[1..].iter().enumerate() {
+            assert_eq!(bot.pos(), spots[i]);
+            assert_eq!(bot.hp, hp[i]);
+        }
+        // Hits play feedback but never damage or destroy the targets.
+        assert!(b.hit(0, 1, 999., 1));
+        assert!(b.hit(0, 2, 999., 2));
+        assert_eq!(b.bots[1].hp, hp[0]);
+        assert_eq!(b.bots[2].hp, hp[1]);
+        assert_eq!(b.outcome, None);
     }
 }

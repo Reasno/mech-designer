@@ -21,7 +21,7 @@ run() { /usr/bin/ssh -T -S "$sock" -o BatchMode=yes -o StrictHostKeyChecking=yes
 cleanup() {
     if [[ -n "$logged_in" ]]; then
         if [[ "$remote" =~ ^/tmp/mech-install\.[a-zA-Z0-9]+$ ]]; then
-            run "rm -f '$remote/app.gzl' '$remote/verify.log'; rmdir '$remote'" >/dev/null 2>&1 || :
+            run "rm -rf -- '$remote/verify-root'; rm -f '$remote/app.gzl' '$remote/verify.log'; rmdir '$remote'" >/dev/null 2>&1 || :
         fi
         /usr/bin/ssh -S "$sock" -O exit "$device" >/dev/null 2>&1 || :
     fi
@@ -29,7 +29,7 @@ cleanup() {
     rmdir "$work" 2>/dev/null || :
 }
 trap cleanup EXIT
-printf '正在连接 %s；如有提示，请在终端输入掌机密码。\n' "$device"
+printf '正在连接 %s；如有提示，请在终端完成 SSH 验证。\n' "$device"
 /usr/bin/ssh -M -S "$sock" -o ControlPersist=180 -o ConnectTimeout=8 -o StrictHostKeyChecking=yes -fN "$device"
 logged_in=1
 run 'test "$(uname -m)" = aarch64 && command -v gizlet >/dev/null && test -d /data/profiles' || die '设备架构或 Gizlet 环境不匹配，未安装。'
@@ -57,8 +57,21 @@ fi
 run "cat > '$remote/app.gzl'" < "$pkg"
 run "cd '$remote' && printf '%s  app.gzl\n' '$sha' | sha256sum -c -"
 run "gizlet install '$remote/app.gzl'" || die '掌机安装器未报告成功；若游戏正在运行，请先保存退出，再运行本安装器。'
-installed="/data/device/packages/apps/$appid"
-if ! /usr/bin/unzip -p "$pkg" CHECKSUMS | run "cd '$installed' && sha256sum -c - > '$remote/verify.log' && test -x bin/mech-designer"; then
+verifycmd="
+set -e
+tf1='/media/tf1/apps/$appid'
+if test -f \"\$tf1/payload.sqfs\"; then
+    unsquashfs -no-progress -d '$remote/verify-root' \"\$tf1/payload.sqfs\" > '$remote/verify.log' 2>&1
+    cd '$remote/verify-root'
+elif test -f \"\$tf1/manifest.json\"; then
+    cd \"\$tf1\"
+else
+    cd '/data/device/packages/apps/$appid'
+fi
+sha256sum -c - >> '$remote/verify.log' 2>&1
+test -x bin/mech-designer
+"
+if ! /usr/bin/unzip -p "$pkg" CHECKSUMS | run "$verifycmd"; then
     run "tail -10 '$remote/verify.log'" || :
     die '安装后的文件未通过校验。'
 fi

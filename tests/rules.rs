@@ -1,6 +1,6 @@
 use mech_designer::{
     arena,
-    flow::{Game, Key, Page},
+    flow::{Game, Key, MatchMode, Page},
     garage::Garage,
     parts::{DB, Design, LIVERIES, Rng},
     sim::{Action, Battle, Cmd, MAX_TICKS, Outcome, restore, score},
@@ -241,7 +241,7 @@ fn half_stick_preserves_speed() {
 #[test]
 fn pause_results_archive_and_rematch() {
     let mut g = Game::new(Default::default(), 55);
-    g.duo = true;
+    g.mode = MatchMode::Duo;
     g.start();
     assert!(g.garage.catalog().len() >= 3);
     g.input(Key {
@@ -261,10 +261,59 @@ fn pause_results_archive_and_rematch() {
     g.simulate(Cmd::default());
     assert_eq!(g.page, Page::Results);
     let roster = g.lineup.clone();
-    g.input(Key {
+    let finished_tick = g.battle.as_ref().unwrap().tick;
+    let accept = Key {
         a: true,
-        ..Default::default()
+        ..Key::default()
+    };
+    let start = Key {
+        start: true,
+        ..Key::default()
+    };
+    let down = Key {
+        down: true,
+        ..Key::default()
+    };
+    g.input(start);
+    assert_eq!(g.page, Page::Results);
+    for _ in 0..3 {
+        g.input(accept);
+    }
+    assert_eq!(g.page, Page::Results);
+    assert_eq!(g.result_choice(), None);
+    g.input(Key { a: true, ..down });
+    assert_eq!(g.page, Page::Results);
+    assert_eq!(g.result_choice(), Some(0));
+    g.input(accept);
+    assert_eq!(g.page, Page::ConfirmRematch);
+    g.input(start);
+    assert_eq!(g.page, Page::ConfirmRematch);
+    g.input(accept);
+    assert_eq!(g.page, Page::Results);
+    g.input(accept);
+    assert_eq!(g.page, Page::Results);
+    assert_eq!(g.battle.as_ref().unwrap().tick, finished_tick);
+
+    g.input(down);
+    g.input(accept);
+    g.input(Key {
+        down: true,
+        ..accept
     });
+    assert_eq!(g.page, Page::ConfirmRematch);
+    g.input(Key {
+        b: true,
+        ..Key::default()
+    });
+    assert_eq!(g.page, Page::Results);
+    assert_eq!(g.result_choice(), None);
+    assert_eq!(g.battle.as_ref().unwrap().outcome, Some(Outcome::Winner(0)));
+
+    g.input(down);
+    g.input(accept);
+    g.input(down);
+    g.input(accept);
+    assert_eq!(g.page, Page::Fight);
     assert_eq!(g.lineup, roster);
     assert_eq!(g.battle.as_ref().unwrap().bank, [6000; 2]);
 }
@@ -329,7 +378,7 @@ fn grant_random_unlocks_each_livery_once_and_caps() {
 #[test]
 fn s_rank_grants_and_persists_livery_in_flow() {
     let mut g = Game::new(Garage::default(), 55);
-    g.duo = true;
+    g.mode = MatchMode::Duo;
     g.start();
     let b = g.battle.as_mut().unwrap();
     b.outcome = Some(Outcome::Winner(0));

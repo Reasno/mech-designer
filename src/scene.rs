@@ -2,7 +2,7 @@ use crate::model::{Models, color, v};
 use mech_designer::{
     arena,
     flow::{Game, Page},
-    sim::Action,
+    sim::{Action, DT, ImpactKind},
 };
 use raylib_sys as r;
 fn cam(p: r::Vector3, t: r::Vector3, f: f32) -> r::Camera3D {
@@ -18,36 +18,37 @@ fn point(cam: r::Camera3D, p: r::Vector3) -> (i32, i32) {
     let q = unsafe { r::GetWorldToScreen(p, cam) };
     (q.x as i32, q.y as i32)
 }
-pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
+pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool, bench_turn: f32) {
     m.vertices = 0;
     m.draws = 0;
-    let fight = matches!(g.page, Page::Fight | Page::Pause);
+    let fight = matches!(g.page, Page::Fight | Page::Pause | Page::TrainingComplete);
+    let results = matches!(g.page, Page::Results | Page::ConfirmRematch);
+    let workbench = matches!(g.page, Page::Desk | Page::Parts);
     unsafe { r::ClearBackground(color(if fight { 0x19353e } else { 0x335458 })) };
     if !fight {
-        if !matches!(
-            g.page,
-            Page::Desk
-                | Page::Parts
-                | Page::Paint
-                | Page::Results
-                | Page::Library
-                | Page::Codex
-                | Page::Confirm
-        ) {
+        if !results
+            && !matches!(
+                g.page,
+                Page::Desk | Page::Parts | Page::Paint | Page::Library | Page::Codex | Page::Confirm
+            )
+        {
             return;
         }
         let mut d = g.preview();
-        if g.page == Page::Results {
+        if results {
             d = g.lineup[0].clone();
             if let Some(id) = g.reward {
                 d.livery = id;
             }
         }
-        let cam = if matches!(g.page, Page::Desk | Page::Paint | Page::Results) {
+        let cam = if workbench {
+            cam(v(1.08, 0.94, 2.26), v(0., 0.44, 0.), 36.)
+        } else if results || g.page == Page::Paint {
             cam(v(1.42, 1.10, 2.30), v(0., 0.34, 0.), 40.)
         } else {
             cam(v(1.42, 1.03, 2.30), v(0., 0.16, 0.), 44.)
         };
+        let (sx, sz, stage_scale) = if workbench { (0., 0., 0.78) } else { (0.55, -0.34, 1.) };
         m.battle_light(Some(cam.position));
         m.optics(false);
         unsafe {
@@ -62,22 +63,22 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
                 },
                 0.,
                 s,
-                color(0xffffff),
+                color(if workbench { 0x547575 } else { 0xffffff }),
             );
             r::BeginMode3D(cam);
             r::BeginShaderMode(m.scene_shader);
             r::DrawCylinder(
-                v(0.55, -0.085, -0.34),
-                0.64,
-                0.71,
+                v(sx, -0.085, sz),
+                0.64 * stage_scale,
+                0.71 * stage_scale,
                 0.08,
                 32,
-                color(0xbb8f65),
+                color(if workbench { 0x997456 } else { 0xbb8f65 }),
             );
             r::DrawCylinder(
-                v(0.55, -0.050, -0.34),
-                0.63,
-                0.66,
+                v(sx, -0.050, sz),
+                0.63 * stage_scale,
+                0.66 * stage_scale,
                 0.045,
                 32,
                 color(0x5c746d),
@@ -85,9 +86,9 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
         }
         unsafe {
             r::DrawCylinder(
-                v(0.55, -0.006, -0.34),
-                0.60,
-                0.60,
+                v(sx, -0.006, sz),
+                0.60 * stage_scale,
+                0.60 * stage_scale,
                 0.012,
                 48,
                 color(0x364f50),
@@ -96,14 +97,15 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
                 let a = j as f32 * std::f32::consts::TAU / 48.;
                 let l = if j % 6 == 0 { 0.53 } else { 0.57 };
                 r::DrawLine3D(
-                    v(0.55 + l * a.cos(), 0.011, -0.34 + l * a.sin()),
-                    v(0.55 + 0.60 * a.cos(), 0.011, -0.34 + 0.60 * a.sin()),
+                    v(sx + l * stage_scale * a.cos(), 0.011, sz + l * stage_scale * a.sin()),
+                    v(sx + 0.60 * stage_scale * a.cos(), 0.011, sz + 0.60 * stage_scale * a.sin()),
                     color(if j % 6 == 0 { 0xf4ca82 } else { 0xb4b8a1 }),
                 );
             }
         }
-        crate::duel_stage::contact(0.55, 0., -0.34, 0.);
-        m.mech(&d, 0.55, 0.013, -0.34, g.turn + 0.42, [0.; 5], 0);
+        crate::duel_stage::contact(sx, 0., sz, 0.);
+        let yaw = if workbench { bench_turn - 0.12 } else { g.turn + 0.42 };
+        m.mech(&d, sx, 0.013, sz, yaw, [0.; 5], 0);
         unsafe {
             r::EndShaderMode();
             r::EndMode3D()
@@ -111,7 +113,8 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
         return;
     }
     let b = g.battle.as_ref().unwrap();
-    let a = &b.bots[0];
+    let focus = g.focus.min(b.bots.len() - 1);
+    let a = &b.bots[focus];
     let target = &b.bots[a.target];
     let mix = |a: f32, b: f32| a + (b - a) * alpha;
     let ax = mix(a.old[0], a.x);
@@ -131,7 +134,7 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
         az + c * along + s * lateral,
     );
     let base = v(ax, ay + 0.82, az);
-    let accent = b.casts.iter().find(|q| q.owner == 0).map_or(0., |q| {
+    let accent = b.casts.iter().find(|q| q.owner == focus).map_or(0., |q| {
         let t = (q.age(b.tick) as f32 + alpha) / (q.delay + q.linger()) as f32;
         (std::f32::consts::PI * t.clamp(0., 1.)).sin().powi(2)
     });
@@ -140,15 +143,31 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
         .releases
         .iter()
         .rev()
-        .find(|e| e.owner == 0)
+        .find(|e| e.owner == focus)
         .map_or(0., |e| {
             let t = ((b.tick - e.born) as f32 + alpha) / 14.;
             (1. - t).max(0.).powi(2) * if e.kind == 3 || e.alt { 0.11 } else { 0.045 }
         });
-    let pull = 2.62 - close * 0.52 + kick;
+    let impact_kick = b
+        .fx
+        .iter()
+        .rev()
+        .find_map(|e| {
+            let (attacker, victim) = e.pair?;
+            let age = (b.tick - e.born) as f32 + alpha;
+            let weight = match e.kind {
+                ImpactKind::Break if attacker == focus || victim == focus => 0.17,
+                ImpactKind::Hit if victim == focus => 0.13,
+                ImpactKind::Hit if attacker == focus => 0.06 + 0.04 * close,
+                _ => return None,
+            };
+            (age < 8.).then(|| weight * (1. - age / 8.).powi(2))
+        })
+        .unwrap_or(0.);
+    let pull = 2.62 - close * 0.52 + kick + impact_kick;
     let desired = v(
         ax - s * pull + c * offset,
-        ay + 1.75 + g.pitch + accent * 0.12 + close * 0.26,
+        ay + 1.75 + g.pitch + accent * 0.12 + close * 0.26 + impact_kick * 0.48,
         az - c * pull - s * offset,
     );
     let mut cp = desired;
@@ -223,7 +242,11 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
         let fly = u.y > floor + 0.12;
         let (clip, t) = match u.act {
             Action::Down => ("down", 1. - u.hold / 0.58),
-            Action::Melee => ("melee", 1. - u.hold / 0.25),
+            Action::Melee => (
+                ["melee", "melee_return", "melee_finish"][u.melee_step as usize],
+                ((b.tick - u.melee_born) as f32 + alpha)
+                    / mech_designer::sim::MELEE[u.melee_step as usize].end as f32,
+            ),
             Action::Step | Action::Dash => ("dash", 1. - u.hold / 0.35),
             Action::Land => (
                 "land",
@@ -231,20 +254,36 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
             ),
             Action::Main | Action::Sub => (
                 "fire",
-                1. - u.hold / if u.act == Action::Main { 0.14 } else { 0.23 },
+                1. - u.hold / u.shot_recovery(u.act == Action::Sub),
             ),
-            Action::Skill => (
-                if u.d.parts[4] == 0 { "melee" } else { "guard" },
-                (1. - u.hold / (u.d.p(4).n("windup") + 0.15)).clamp(0., 1.),
-            ),
+            Action::Skill => ("idle", 0.),
             _ if u.protect > 0. => ("return", 1. - u.protect),
             _ if u.guard => ("guard", 1.),
             _ if fly => ("jump", ((5. - u.vy) / 11.).clamp(0., 1.)),
             _ if u.vx.hypot(u.vz) > 0.1 => ("walk", (u.phase / std::f32::consts::TAU).fract()),
             _ => ("idle", 0.),
         };
+        let mut pose = crate::pose::sample(clip, t);
+        if u.act == Action::Skill {
+            if let Some(cast) = b.casts.iter().rev().find(|c| c.owner == i && !c.interrupted) {
+                pose = crate::pose::technique(cast, b.tick, alpha);
+            }
+        }
+        if let Some(hit) = u.reaction {
+            let facing = hit.direction[0] * u.yaw.sin() + hit.direction[1] * u.yaw.cos();
+            let lean = if facing > 0.25 { 1. } else { -1. };
+            let remaining = ((u.hold - alpha * DT) / hit.duration).clamp(0., 1.);
+            let recoil = (0.50 + 0.50 * hit.strength) * remaining.sqrt();
+            pose = [
+                lean * 0.32 * recoil,
+                -0.044 * recoil,
+                0.23 * recoil,
+                -0.11 * recoil,
+                lean * 0.42 * recoil,
+            ];
+        }
         m.optics(u.team != a.team);
-        m.mech(&u.d, x, y, z, u.yaw, crate::pose::sample(clip, t), lod);
+        m.mech(&u.d, x, y, z, u.yaw, pose, lod);
         if i == a.target {
             unsafe { r::DrawCircle3D(v(x, y + 1.20, z), 0.095, v(1., 0., 0.), 90., color(col)) }
         }
@@ -280,7 +319,7 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
         let hit =
             b.fx.iter()
                 .rev()
-                .find(|e| e.pair == Some((0, a.target)) && b.tick - e.born < 12);
+                .find(|e| e.pair == Some((focus, a.target)) && b.tick - e.born < 12);
         for j in 0..4 {
             let mid = (j as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
             let span = if locked { 0.93 } else { 0.48 };
@@ -310,7 +349,11 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool) {
                 stroke(
                     pos(mid, rr + 4. * scale + t * 8. * scale),
                     pos(mid, rr + 12. * scale + t * 6. * scale),
-                    0xffe4ad,
+                    if e.kind == ImpactKind::Block {
+                        0x9deef9
+                    } else {
+                        0xffe4ad
+                    },
                     3. * scale,
                 );
             }

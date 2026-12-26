@@ -7,7 +7,7 @@ try{
  const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1});let errs=[];page.on('pageerror',e=>errs.push(e.message));
  await page.addInitScript(()=>{let state;Object.defineProperty(window,'mechState',{get:()=>state,set:s=>{
      state=s;if(!window.reel||s.page!=='Fight'||s.tick-window.lastTick<2||window.reel.length>260)return;
-     window.lastTick=s.tick;window.reel.push({tick:s.tick,action:s.action,disc:s.disc,hp:s.targetHp,releases:s.releases,contacts:s.contacts,pic:document.querySelector('canvas').toDataURL('image/jpeg',.94)});
+     window.lastTick=s.tick;window.reel.push({tick:s.tick,action:s.action,meleeStep:s.meleeStep,targetAction:s.targetAction,disc:s.disc,hp:s.targetHp,releases:s.releases,contacts:s.contacts,pic:document.querySelector('canvas').toDataURL('image/jpeg',.94)});
  }})});
  const tap=async k=>{await page.keyboard.down(k);await page.waitForTimeout(82);await page.keyboard.up(k);await page.waitForTimeout(90)};
  const at=async pg=>page.waitForFunction(p=>window.mechState?.page===p,pg,{timeout:20000});
@@ -32,8 +32,21 @@ try{
     await tap('KeyE');await ticks(58);
     const frames=await done('arm-'+k);let releases=frames.flatMap(s=>s.releases);
     assert(releases.some(([id,alt])=>id===k&&!alt),'main '+k);assert(releases.some(([id,alt])=>id===k&&alt),'alt '+k);
-    assert(frames.some(s=>s.contacts.length),'contact '+k);
+    assert(frames.some(s=>s.contacts.some(([kind,born])=>kind==='Hit'&&s.tick-born<=3)&&s.targetAction==='Stagger'),'shot staggers target '+k);
+    assert.equal(frames.at(-1).targetAction,'Idle','target recovers after the volley '+k);
     console.log('weapon',k,'frames',frames.length,'hp',frames[0].hp,'->',frames.at(-1).hp);
+    if(k===0){
+        await page.keyboard.down('KeyQ');
+        await page.waitForFunction(()=>mechState.guarding,null,{timeout:3000});
+        await page.waitForFunction(()=>mechState.action==='GuardBreak',null,{timeout:8000});
+        await page.screenshot({path:path.join(out,'guard-break.png')});
+        await ticks(100);
+        assert.equal(await page.evaluate(()=>mechState.guarding),false,'held guard must not restart after breaking');
+        await page.keyboard.up('KeyQ');await ticks(5);
+        await page.keyboard.down('KeyQ');
+        await page.waitForFunction(()=>mechState.guarding,null,{timeout:3000});
+        await page.keyboard.up('KeyQ');
+    }
     if(k===4) {
         await page.keyboard.down('ArrowDown');await page.waitForFunction(()=>mechState.distance>9.2,null,{timeout:8000});
         await page.keyboard.up('ArrowDown');await ticks(78);await begin();await tap('KeyE');
@@ -43,7 +56,11 @@ try{
     if(k===1){
         await page.keyboard.down('ArrowUp');await page.waitForFunction(()=>mechState.distance<1.55,null,{timeout:10000});await page.keyboard.up('ArrowUp');
         await begin();await page.keyboard.down('KeyI');await ticks(43);await page.keyboard.up('KeyI');await ticks(10);
-        let cuts=await done('cut');assert(cuts.some(s=>s.action==='Melee')&&cuts.at(-1).hp<cuts[0].hp);
+        const cuts=await done('cut');
+        assert.deepEqual([...new Set(cuts.map(s=>s.meleeStep).filter(Boolean))],[1,2,3]);
+        const hits=new Set(cuts.flatMap(s=>s.contacts.filter(([kind,born])=>kind==='Hit'&&born>=cuts[0].tick).map(([,born])=>born)));
+        assert.equal(hits.size,3,'one contact per melee beat');
+        assert(cuts.some(s=>s.meleeStep===3&&s.targetAction==='Stagger')&&cuts.at(-1).hp<cuts[0].hp);
     }
     await tap('KeyP');await at('Parts');
  }
@@ -54,5 +71,5 @@ try{
  await ticks(18);await page.keyboard.up('KeyE');await page.keyboard.up('ArrowUp');await page.keyboard.down('ArrowRight');
  await tap('KeyZ');await ticks(39);await page.keyboard.up('ArrowRight');await page.keyboard.up('Space');await ticks(20);
  let match=await done('match');assert(match.some(s=>s.releases.length));assert.deepEqual(errs,[]);
- console.log('PASS: 12 weapon triggers, confirmed contacts, melee, boost and scored 2v2.');
+ console.log('PASS: guard exhaustion and release, 12 weapon triggers, melee, boost and scored 2v2.');
 }finally{await browser.close()}

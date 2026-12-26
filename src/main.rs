@@ -7,7 +7,7 @@ mod scene;
 mod ui;
 use gizlet_device_input::{Button as B, Input};
 use mech_designer::{
-    flow::{Game, Key, Page},
+    flow::{Game, Key, MatchMode, Page},
     sim::{Cmd, DT},
 };
 use raylib_sys as r;
@@ -20,6 +20,7 @@ struct App {
     previous: u32,
     accum: f32,
     clock: f32,
+    bench_turn: f32,
     last_jump: f32,
     prior_axis: (i8, i8),
     sounds: Vec<r::Sound>,
@@ -133,8 +134,7 @@ impl App {
             if k.b {
                 self.last_jump = self.clock
             }
-            self.g.view = (self.g.view + f.mapped.sticks[1].0 * dt * 1.5).clamp(-1.2, 1.2);
-            self.g.pitch = (self.g.pitch - f.mapped.sticks[1].1 * dt).clamp(-0.65, 1.2);
+            self.g.update_camera(f.mapped.sticks[1], dt);
             let p = &mut self.pending;
             p.jump |= c.jump;
             p.dash |= c.dash;
@@ -195,7 +195,9 @@ impl App {
                     for e in b
                         .releases
                         .iter()
-                        .filter(|e| e.born > prior_tick && e.owner == 0)
+                        .filter(|e| {
+                            e.born > prior_tick && e.owner == self.g.focus
+                        })
                     {
                         let s = self.sounds[11 + e.kind as usize];
                         unsafe {
@@ -210,22 +212,27 @@ impl App {
                             r::PlaySound(self.sounds[18]);
                         }
                     }
-                    if b.bots[0].act == mech_designer::sim::Action::Melee
-                        && b.tick > prior_tick
-                        && b.bots[0].hold > (0.25 - (b.tick - prior_tick) as f32 * DT)
+                    let focus = self.g.focus.min(b.bots.len() - 1);
+                    if b.bots[focus].act == mech_designer::sim::Action::Melee
+                        && b.bots[focus].melee_born > prior_tick
                     {
+                        let s = self.sounds[17];
                         unsafe {
-                            r::PlaySound(self.sounds[17]);
+                            r::SetSoundPitch(s, [1.08, 1.20, 0.80][b.bots[focus].melee_step as usize]);
+                            r::PlaySound(s);
                         }
                     }
-                    if let Some(c) = b.casts.iter().find(|c| {
-                        c.owner == 0
-                            && c.fired
-                            && c.born + c.delay > prior_tick
-                            && c.born + c.delay <= b.tick
-                    }) {
-                        unsafe {
-                            r::PlaySound(self.sounds[5 + c.kind as usize]);
+                    for c in b.casts.iter().filter(|c| c.owner == focus) {
+                        for (beat, at) in c.beats_at().enumerate().filter(|(_, at)| *at > prior_tick) {
+                            let s = self.sounds[5 + c.kind as usize];
+                            unsafe {
+                                r::SetSoundPitch(s, if at == c.born + c.final_age() {
+                                    0.88
+                                } else {
+                                    1.20 + beat as f32 * 0.12
+                                });
+                                r::PlaySound(s);
+                            }
                         }
                     }
                 }
@@ -252,6 +259,7 @@ impl App {
                 unsafe { r::PlaySound(self.sounds[i]) }
             }
         }
+        self.bench_turn += (self.g.turn - self.bench_turn) * (1. - (-16. * dt).exp());
         unsafe { r::BeginDrawing() };
         scene::draw(
             &self.g,
@@ -259,8 +267,9 @@ impl App {
             self.clock,
             (self.accum / DT).clamp(0., 1.),
             self.baseline,
+            self.bench_turn,
         );
-        self.ui.draw(&self.g);
+        self.ui.draw(&self.g, self.clock);
         unsafe { r::EndDrawing() }
         if self.bench.is_some() {
             let now = unsafe { r::GetTime() };
@@ -288,13 +297,42 @@ impl App {
             && (self.frames % 4 == 0 || (self.bench.is_none() && self.g.page == Page::Fight))
         {
             let b = self.g.battle.as_ref();
-            let state = serde_json::json!({"page":format!("{:?}",self.g.page),"row":self.g.row,"frame":self.frames,"map":self.g.map,"duo":self.g.duo,"bank":b.map(|q|q.bank),"tick":b.map(|q|q.tick),"hp":b.map(|q|q.bots[0].hp),"target":b.map(|q|q.bots[0].target),"x":b.map(|q|q.bots[0].x),"entries":self.g.garage.entries.len(),"known":self.g.garage.catalog().len(),"unlocked":self.g.garage.unlocked.len(),"livery":self.g.designer.livery,"reward":self.g.reward,"vertices":self.models.vertices,"draws":self.models.draws});
+            let state = serde_json::json!({"page":format!("{:?}",self.g.page),"row":self.g.row,"frame":self.frames,"map":self.g.map,"duo":self.g.mode == MatchMode::Duo,"bank":b.map(|q|q.bank),"tick":b.map(|q|q.tick),"hp":b.map(|q|q.bots[0].hp),"target":b.map(|q|q.bots[0].target),"x":b.map(|q|q.bots[0].x),"entries":self.g.garage.entries.len(),"known":self.g.garage.catalog().len(),"unlocked":self.g.garage.unlocked.len(),"livery":self.g.designer.livery,"reward":self.g.reward,"vertices":self.models.vertices,"draws":self.models.draws});
             let mut state = state;
+            state["mode"] = format!("{:?}", self.g.mode).into();
+            state["paused"] = (self.g.page == Page::Pause).into();
+            state["resultCount"] = self.g.result_count().into();
+            state["camera"] = serde_json::json!([self.g.view, self.g.pitch]);
+            if let Some(tutorial) = &self.g.tutorial {
+                state["lesson"] = tutorial.lesson.number().into();
+            }
             state["skill"] = self.g.preview().parts[4].into();
             state["visual"] = serde_json::json!(self.g.preview().visual_parts());
             if let Some(b) = b {
-                let me = &b.bots[0];
+                state["practice"] = b.is_training().into();
+                state["bots"] = b.bots.len().into();
+                state["spectate"] = b.spectate.into();
+                state["outcome"] = b
+                    .outcome
+                    .map(|o| format!("{o:?}"))
+                    .into();
+                state["slots"] = serde_json::json!(b
+                    .bots
+                    .iter()
+                    .map(|u| serde_json::json!({
+                        "team": u.team,
+                        "hp": u.hp,
+                        "x": u.x,
+                        "z": u.z,
+                        "kills": u.kills,
+                        "alive": u.alive()
+                    }))
+                    .collect::<Vec<_>>());
+                let focus = self.g.focus.min(b.bots.len() - 1);
+                state["focus"] = focus.into();
+                let me = &b.bots[focus];
                 let target = &b.bots[me.target];
+                state["pos"] = serde_json::json!([me.x, me.z]);
                 state["distance"] = (me.x - target.x).hypot(me.z - target.z).into();
                 state["ready"] = me.can_cast().into();
                 state["cooldown"] = me.cd[3].into();
@@ -302,7 +340,7 @@ impl App {
                 state["disc"] = b
                     .shots
                     .iter()
-                    .find(|s| s.kind == 4 && s.owner == 0 && s.alt)
+                    .find(|s| s.kind == 4 && s.owner == focus && s.alt)
                     .map(|s| {
                         if s.v == [0.; 3] {
                             "hold"
@@ -314,22 +352,33 @@ impl App {
                     })
                     .into();
                 state["action"] = format!("{:?}", me.act).into();
+                state["guarding"] = me.guard.into();
+                state["burstKind"] = me.d.burst_kind().name().into();
+                state["burst"] = (me.burst > 0.).into();
+                state["meter"] = me.meter.into();
+                if me.act == mech_designer::sim::Action::Melee {
+                    state["meleeStep"] = (me.melee_step + 1).into();
+                }
+                state["targetAction"] = format!("{:?}", target.act).into();
                 state["targetHp"] = target.hp.into();
                 state["releases"] = serde_json::json!(
                     b.releases
                         .iter()
-                        .filter(|e| e.owner == 0)
+                        .filter(|e| e.owner == focus)
                         .map(|e| (e.kind, e.alt, e.born))
                         .collect::<Vec<_>>()
                 );
                 state["contacts"] = serde_json::json!(
                     b.fx.iter()
-                        .filter(|e| e.pair == Some((0, me.target)))
+                        .filter(|e| e.pair == Some((focus, me.target)))
                         .map(|e| (format!("{:?}", e.kind), e.born))
                         .collect::<Vec<_>>()
                 );
-                if let Some(c) = b.casts.iter().find(|c| c.owner == 0) {
-                    state["cast"] = serde_json::json!({"id":c.kind,"age":c.age(b.tick),"delay":c.delay,"fired":c.fired});
+                if let Some(c) = b.casts.iter().find(|c| c.owner == focus) {
+                    state["cast"] = serde_json::json!({
+                        "id":c.kind,"age":c.age(b.tick),"delay":c.delay,"beats":c.beats,
+                        "finalAge":c.final_age(),"fired":c.complete(),"interrupted":c.interrupted
+                    });
                 }
             }
             if self.intervals.len() == 150 {
@@ -412,13 +461,16 @@ fn main() {
         if bench.is_some() { 73 } else { seed },
     );
     if let Some(map) = bench {
-        g.duo = true;
+        g.mode = MatchMode::Duo;
         g.map = map;
         g.start();
         g.dirty = false;
     }
     if args.iter().any(|s| s == "--playtest-s") {
         g.debug_s_results();
+    }
+    if args.iter().any(|s| s == "--playtest-spectate") {
+        g.debug_spectate_results();
     }
     #[allow(unused_mut)]
     let mut app = Box::new(App {
@@ -430,6 +482,7 @@ fn main() {
         prior_axis: (0, 0),
         accum: 0.,
         clock: 0.,
+        bench_turn: 0.,
         last_jump: -1.,
         sounds,
         music,

@@ -194,7 +194,7 @@
       {
         "id": "arm2",
         "windup": 0.0,
-        "contact_width": 0.43,
+        "contact_width": 0.38,
         "name": "弧弹盘",
         "cost": 400,
         "damage": 78,
@@ -313,7 +313,7 @@
   ],
   "presets": [
     {
-      "name": "纸燕",
+      "name": "裂空游隼",
       "parts": [
         0,
         3,
@@ -323,7 +323,7 @@
       ]
     },
     {
-      "name": "铜尺",
+      "name": "破潮长戟",
       "parts": [
         2,
         2,
@@ -333,7 +333,7 @@
       ]
     },
     {
-      "name": "方堡",
+      "name": "镇渊巨垒",
       "parts": [
         5,
         4,

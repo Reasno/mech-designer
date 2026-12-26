@@ -5,6 +5,7 @@ pub enum ImpactKind {
     Hit,
     Chip,
     Block,
+    GuardBreak,
     Break,
 }
 #[derive(Clone, Copy)]
@@ -23,6 +24,7 @@ impl Impact {
             ImpactKind::Break => 39,
             ImpactKind::Hit => 19,
             ImpactKind::Block => 22,
+            ImpactKind::GuardBreak => 26,
             ImpactKind::Chip => 13,
         }
     }
@@ -39,7 +41,8 @@ pub struct Cast {
     pub end: [f32; 3],
     pub yaw: f32,
     pub radius: f32,
-    pub fired: bool,
+    pub beats: u8,
+    pub interrupted: bool,
 }
 impl Cast {
     pub fn age(&self, tick: u32) -> u32 {
@@ -53,6 +56,27 @@ impl Cast {
             5 => 48,
             _ => 30,
         }
+    }
+    pub fn offsets(kind: u8) -> &'static [u32] {
+        match kind {
+            0 => &[0, 9],
+            1 => &[0, 6, 12],
+            2 => &[0, 9],
+            3 => &[0, 10],
+            4 => &[0, 10],
+            _ => &[0, 10],
+        }
+    }
+    pub fn beats_at(&self) -> impl Iterator<Item = u32> + '_ {
+        Self::offsets(self.kind)[..self.beats as usize]
+            .iter()
+            .map(|t| self.born + self.delay + t)
+    }
+    pub fn final_age(&self) -> u32 {
+        self.delay + Self::offsets(self.kind).last().unwrap()
+    }
+    pub fn complete(&self) -> bool {
+        self.beats as usize == Self::offsets(self.kind).len()
     }
 }
 fn gap(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -71,7 +95,7 @@ impl Battle {
         pair: Option<(usize, usize)>,
     ) {
         if self.fx.len() >= 32 {
-            if kind != ImpactKind::Break {
+            if !matches!(kind, ImpactKind::Break | ImpactKind::GuardBreak) {
                 return;
             }
             self.fx.remove(0);
@@ -133,13 +157,15 @@ impl Battle {
             yaw,
             radius,
             delay,
-            fired: false,
+            beats: 0,
+            interrupted: false,
         });
         let b = &mut self.bots[i];
         b.cd[3] = spec.n("cooldown");
         b.protect = 0.;
         b.act = Action::Skill;
-        b.hold = (delay + 9) as f32 * DT;
+        b.hold = (delay + Cast::offsets(k).last().unwrap() + 9) as f32 * DT;
+        b.guard = false;
         b.vx = 0.;
         b.vz = 0.;
         self.cue = 3;
@@ -149,21 +175,27 @@ impl Battle {
         while n < self.casts.len() {
             let c = self.casts[n];
             let age = c.age(self.tick);
-            if age >= c.delay + c.linger()
-                || (!c.fired
-                    && (!self.bots[c.owner].alive() || self.bots[c.owner].act != Action::Skill))
-            {
+            if age >= c.final_age() + c.linger() {
                 self.casts.remove(n);
                 continue;
             }
-            if !c.fired && age >= c.delay {
-                self.casts[n].fired = true;
-                self.release(c);
+            if !c.complete() && !c.interrupted {
+                let b = &self.bots[c.owner];
+                if !b.alive() || b.act != Action::Skill {
+                    if c.beats == 0 {
+                        self.casts.remove(n);
+                        continue;
+                    }
+                    self.casts[n].interrupted = true;
+                } else if age >= c.delay + Cast::offsets(c.kind)[c.beats as usize] {
+                    self.casts[n].beats += 1;
+                    self.release(c, c.beats);
+                }
             }
             n += 1
         }
     }
-    fn release(&mut self, c: Cast) {
+    fn release(&mut self, c: Cast, beat: u8) {
         let p = c.source;
         let power = self.bots[c.owner].d.p(4).n("power");
         let id = c.born * 4 + c.owner as u32;
@@ -176,13 +208,15 @@ impl Battle {
                         && (q[1] - p[1]).abs() < 1.0
                         && (dist < 0.02 || (x * c.yaw.sin() + z * c.yaw.cos()) / dist >= 0.32)
                 };
-                if c.kind == 0 {
+                if c.kind == 0 && beat == 0 {
                     let map = self.map;
                     let bots = &self.bots;
                     self.shots.retain(|s| {
                         !(bots[s.owner].team != c.team && fan(s.p) && arena::clear(map, p, s.p))
                     });
+                    return;
                 }
+                let power = if c.kind == 0 { power } else { power * if beat == 0 { 0.30 } else { 0.70 } };
                 let axis: [f32; 3] = std::array::from_fn(|k| c.end[k] - p[k]);
                 for j in 0..self.bots.len() {
                     let b = &self.bots[j];
@@ -197,11 +231,11 @@ impl Battle {
                             let t = (0..3).map(|k| (q[k] - p[k]) * axis[k]).sum::<f32>()
                                 / (len * len).max(0.0001);
                             (0.0..=1.0).contains(&t)
-                                && gap(q, forward(p, c.end, t)) < 0.5
+                                && gap(q, forward(p, c.end, t)) < if beat == 0 { 0.33 } else { 0.5 }
                                 && arena::clear(self.map, p, q)
                         }
                         _ => {
-                            (q[0] - c.end[0]).hypot(q[2] - c.end[2]) <= 2.0
+                            (q[0] - c.end[0]).hypot(q[2] - c.end[2]) <= if beat == 0 { 1.45 } else { 2.0 }
                                 && q[1] >= c.end[1] - 0.1
                                 && q[1] - c.end[1] <= 1.8
                                 && arena::clear(self.map, [c.end[0], c.end[1] + 0.5, c.end[2]], q)
@@ -209,18 +243,20 @@ impl Battle {
                         }
                     };
                     if hit {
-                        self.hit(c.owner, j, power, id);
+                        self.hit_at(c.owner, j, power, id, q, std::array::from_fn(|n| {
+                            q[n] - if c.kind == 3 { c.end[n] } else { p[n] }
+                        }), beat != 0);
                     }
                 }
             }
             1 => {
-                self.bots[c.owner].aim_gen += 1;
+                if beat == 0 {
+                    self.bots[c.owner].aim_gen += 1;
+                }
                 let q = c.end;
                 let d = (q[0] - p[0]).hypot(q[2] - p[2]).max(0.5);
-                for (j, side) in [-1., 0., 1.].into_iter().enumerate() {
-                    if self.shots.len() >= 96 {
-                        break;
-                    }
+                if self.shots.len() < 96 {
+                    let side = [-1., 0., 1.][beat as usize];
                     let yaw = c.yaw + side * 0.13;
                     let start = [
                         p[0] + c.yaw.cos() * side * 0.30,
@@ -230,7 +266,7 @@ impl Battle {
                     if !arena::clear(self.map, p, start)
                         || arena::solid(self.map, start[0], start[1], start[2], 0.)
                     {
-                        continue;
+                        return;
                     }
                     self.shots.push(Shot {
                         path: FlightPath::new(start),
@@ -243,7 +279,7 @@ impl Battle {
                         lock_epoch: self.bots[c.target].aim_gen,
                         damage: power / 3.,
                         ttl: c.radius / 16.,
-                        wait: j as f32 * 0.085,
+                        wait: 0.,
                         age: 0.,
                         bounce: 0,
                         kind: 6,
@@ -253,13 +289,18 @@ impl Battle {
                 }
             }
             4 => {
-                for b in &mut self.bots {
+                for (i, b) in self.bots.iter_mut().enumerate() {
                     if b.team == c.team
                         && b.alive()
+                        && (beat != 0 || i == c.owner)
                         && gap(p, b.pos()) <= c.radius
                         && arena::clear(self.map, p, b.pos())
                     {
-                        b.shield = power;
+                        b.shield = if i == c.owner {
+                            (b.shield + power * 0.5).min(power)
+                        } else {
+                            power
+                        };
                         b.shield_t = 3.;
                         b.shielding = Some(c.owner);
                     }
@@ -267,9 +308,12 @@ impl Battle {
             }
             _ => {
                 let b = &mut self.bots[c.owner];
-                b.overdrive = 4.;
-                b.hot = false;
-                b.fuel = (b.fuel + power).min(b.d.p(2).n("tank"));
+                if beat == 0 {
+                    b.hot = false;
+                    b.fuel = (b.fuel + power).min(b.d.p(2).n("tank"));
+                } else {
+                    b.overdrive = 4.;
+                }
             }
         }
     }
@@ -294,13 +338,16 @@ mod tests {
         b
     }
     fn pop(b: &mut Battle) {
-        let at = b.casts[0].delay;
-        b.tick += at - 1;
-        b.advance_casts();
-        assert!(!b.casts[0].fired);
-        b.tick += 1;
-        b.advance_casts();
-        assert!(b.casts[0].fired);
+        let c = b.casts[0];
+        for (beat, offset) in Cast::offsets(c.kind).iter().enumerate() {
+            b.tick = c.born + c.delay + offset - 1;
+            b.advance_casts();
+            assert_eq!(b.casts[0].beats as usize, beat);
+            b.tick += 1;
+            b.advance_casts();
+            assert_eq!(b.casts[0].beats as usize, beat + 1);
+        }
+        assert!(b.casts[0].complete());
     }
     #[test]
     fn six_commands_keep_the_approved_shell() {
@@ -376,5 +423,53 @@ mod tests {
         b.tick += 50;
         b.advance_casts();
         assert!(b.casts.is_empty());
+    }
+    #[test]
+    fn first_beat_has_its_own_effect_and_interrupts_cancel_only_pending_beats() {
+        for k in 0..6 {
+            let mut b = placed(k, true);
+            b.bots[0].fuel = 0.;
+            if k == 0 {
+                b.fire(2, false);
+                assert!(!b.shots.is_empty());
+            }
+            let hp = b.bots[2].hp;
+            b.special(0);
+            let cast = b.casts[0];
+            b.tick = cast.delay;
+            b.advance_casts();
+            assert_eq!(b.casts[0].beats, 1);
+            match k {
+                0 => {
+                    assert!(b.shots.is_empty());
+                    assert_eq!(b.bots[2].hp, hp);
+                }
+                1 => assert_eq!(b.shots.len(), 1),
+                2 | 3 => assert!(b.bots[2].hp < hp),
+                4 => {
+                    assert_eq!(b.bots[0].shield, 77.5);
+                    assert_eq!(b.bots[1].shield, 0.);
+                }
+                _ => {
+                    assert_eq!(b.bots[0].fuel, 45.);
+                    assert_eq!(b.bots[0].overdrive, 0.);
+                }
+            }
+            if k == 1 {
+                b.projectiles();
+                assert_eq!(b.shots.len(), 1);
+                assert!(b.shots[0].age > 0.);
+            }
+            b.hit(3, 0, 100., 400);
+            let hp = b.bots[2].hp;
+            b.tick = cast.final_age();
+            b.advance_casts();
+            assert!(b.casts[0].interrupted);
+            assert_eq!(b.casts[0].beats, 1);
+            assert_eq!(b.bots[2].hp, hp);
+            assert_eq!(b.shots.len(), if k == 1 { 1 } else { 0 });
+            assert_eq!(b.bots[1].shield, 0.);
+            assert_eq!(b.bots[0].overdrive, 0.);
+        }
     }
 }

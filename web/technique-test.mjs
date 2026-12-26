@@ -34,14 +34,16 @@ try{
     await page.waitForTimeout(850);
     const frames=await page.evaluate(()=>{window.snapDuel=false;return window.recorded});
     const active=frames.filter(f=>f.cast?.id===i);assert(active.some(f=>f.cast.fired));
+    assert.deepEqual([...new Set(active.map(f=>f.cast.beats))],i===1?[0,1,2,3]:[0,1,2]);
+    assert(active.every(f=>!f.cast.interrupted));
     const targetAge=[5,7,4,8,7,9][i];
-    const best=active.filter(f=>f.cast.fired).sort((a,b)=>Math.abs(a.cast.age-a.cast.delay-targetAge)-Math.abs(b.cast.age-b.cast.delay-targetAge))[0];
+    const best=active.filter(f=>f.cast.fired).sort((a,b)=>Math.abs(a.cast.age-a.cast.finalAge-targetAge)-Math.abs(b.cast.age-b.cast.finalAge-targetAge))[0];
     const write=async(file,f)=>fs.writeFile(file,Buffer.from(f.src.split(',')[1],'base64'));
     await write(path.join(out,'tech-'+i+'.jpg'),best);
     const dir=path.join(out,'motion-'+i);await fs.mkdir(dir,{recursive:true});
     for(let k=0;k<frames.length;k++)await write(path.join(dir,String(k).padStart(3,'0')+'.jpg'),frames[k]);
     await fs.writeFile(path.join(dir,'timing.json'),JSON.stringify(frames.map(({tick,cast})=>({tick,cast}))));
-    console.log('R2',i,'frames',frames.length,'age',best.cast.age,'release',best.cast.delay);
+    console.log('R2',i,'frames',frames.length,'beats',best.cast.beats,'first',best.cast.delay,'last',best.cast.finalAge);
     await tap('KeyP');await wait(()=>mechState.page==='Parts');
  }
  await tap('Enter');await wait(()=>mechState.page==='Desk' && mechState.skill===5);
@@ -56,5 +58,5 @@ try{
  const dir=path.join(out,'motion-match');await fs.mkdir(dir,{recursive:true});
  for(let i=0;i<match.length;i++)await fs.writeFile(path.join(dir,String(i).padStart(3,'0')+'.jpg'),Buffer.from(match[i].src.split(',')[1],'base64'));
  await fs.writeFile(path.join(dir,'timing.json'),JSON.stringify(match.map(({tick,cast})=>({tick,cast}))));
- assert.deepEqual(errors,[]);console.log('PASS: six unchanged preview meshes and trial releases; equipped flywheel executed in a scored match.');
+ assert.deepEqual(errors,[]);console.log('PASS: all six technique sequences in the trial; equipped flywheel completed in a scored match.');
 }finally{await browser.close()}

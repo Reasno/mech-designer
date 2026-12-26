@@ -3,7 +3,7 @@ import os
 from PIL import Image,ImageOps,ImageDraw,ImageFont
 R=Path(__file__).resolve().parents[1];F=Path(os.environ.get('GIZLET_FONT_DIR',R/'assets/fonts'))
 def face(n,b=False):return ImageFont.truetype(str(F/('GizletSans-Bold.ttf' if b else 'GizletSans-Regular.ttf')),n)
-assets=[('paper-swallow','纸燕','反关节 / 弧弹盘'),('copper-rule','铜尺','双足 / 折光尺'),('little-bastion','方堡','双履带 / 星簇匣'),('cutting-mat','刻度试装台','开阔通道 / 低量块'),('paper-harbor','纸盒货港','纸箱列 / 两侧坡道'),('orbital-stand','双层星轨展架','上环断口 / 下层通道')]
+assets=[('paper-swallow','裂空游隼','反关节 / 弧弹盘'),('copper-rule','破潮长戟','双足 / 折光尺'),('little-bastion','镇渊巨垒','双履带 / 星簇匣'),('cutting-mat','刻度试装台','开阔通道 / 低量块'),('paper-harbor','纸盒货港','纸箱列 / 两侧坡道'),('orbital-stand','双层星轨展架','上环断口 / 下层通道')]
 for n,items in enumerate([assets[:3],assets[3:]]):
     W,H=1600,1236;im=Image.new('RGB',(W,H),'#142a30');d=ImageDraw.Draw(im)
     d.rectangle((0,0,W,8),fill='#d7a56a');d.text((52,35),'机甲设计师  /  '+('机体制作对照' if n==0 else '场景制作对照'),font=face(46,True),fill='#f0eadb')
