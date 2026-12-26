@@ -1,6 +1,6 @@
 """Package and verify the runtime assets and both Gizlet targets."""
 from pathlib import Path,PurePosixPath
-import hashlib,json,os,re,shutil,stat,struct,sys,tempfile,tomllib,zipfile,subprocess
+import hashlib,json,os,re,shutil,stat,struct,sys,tempfile,tomllib,zipfile,subprocess,unicodedata
 R=Path(__file__).resolve().parents[1];cache=Path(os.getenv('MECH_CACHE','/tmp/mech-designer-build'));dist=R/'dist';spec=tomllib.loads((R/'gizlet.toml').read_text());asset=spec['assets'][0]
 if requested:=os.getenv('MECH_BUILD_VERSION'):
     if requested!=spec['version'] and not re.fullmatch(re.escape(spec['version'])+r'-dev\.[1-9][0-9]*',requested):
@@ -21,7 +21,11 @@ local=re.compile(rb'/(?:Users/[^/\0\s]+/|(?:private/)?tmp/(?:mech-|savanna-|crab
 secret=re.compile(rb'-----BEGIN [^\n]*PRIVATE KEY-----|gh[pousr]_[a-zA-Z0-9_]{20,}|gzk_[a-zA-Z0-9_-]{20,}')
 def verify(path):
     with zipfile.ZipFile(path) as z:
-        names=z.namelist();assert len(names)==len(set(names))
+        names=z.namelist();seen=set()
+        for name in names:
+            key=unicodedata.normalize('NFC',name).casefold()
+            if key in seen:raise ValueError('Duplicate extraction path: '+name)
+            seen.add(key)
         assert all(not PurePosixPath(n).is_absolute() and '..' not in PurePosixPath(n).parts and '\\' not in n for n in names)
         f={n:z.read(n) for n in names};assert f.pop('CHECKSUMS')==sums(f)
         for n,v in f.items():
@@ -40,11 +44,12 @@ def archive(path,files,exe=''):
             i=zipfile.ZipInfo(n,(2024,1,1,0,0,0));i.create_system=3;i.external_attr=(stat.S_IFREG|(0o755 if n==exe else 0o644))<<16;i.compress_type=zipfile.ZIP_DEFLATED;z.writestr(i,v)
     verify(path)
 def notices():
-    files={'licenses/ASSETS.md':(R/'ASSETS.md').read_bytes(),'licenses/Mech-Designer/LICENSE':(R/'LICENSE').read_bytes()}
+    files={'licenses/ASSETS.md':(R/'ASSETS.md').read_bytes(),'licenses/mech-designer/LICENSE':(R/'LICENSE').read_bytes()}
     for mf in ['arm-meta.json','web-meta.json']:
         p=cache/mf
         if not p.is_file():continue
         for item in json.loads(p.read_text())['packages']:
+            if item['name']=='mech-designer':continue
             src=Path(item['manifest_path']).parent
             if item['name']=='raylib-sys':
                 files['licenses/raylib/LICENSE']=(src/'raylib/LICENSE').read_bytes()
