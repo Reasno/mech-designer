@@ -37,24 +37,25 @@ try {
         await page.waitForFunction(() => mechState.finish?.[0] >= 55);
         assert.equal((await state()).tick, start.tick);
         await shot(mode + '-pose');
-        await at('Results');
-        assert.equal((await state()).resultsArmed, false);
+        await page.waitForFunction(() => mechState.finish?.[0] === 126);
+        await page.waitForTimeout(300);
+        assert.equal((await state()).page, 'Finish', 'Start held through the animation must not open results');
+        await shot(mode + '-prompt');
         await page.keyboard.up('KeyP');
+        const releasedAt = (await state()).frame;
+        await page.waitForFunction(frame => mechState.frame > frame, releasedAt);
         await tap('KeyP');
-        assert.equal((await state()).page, 'Results', 'a held attack keeps the menu locked');
-        await page.keyboard.up('Space');
-        await page.waitForFunction(() => mechState.resultsArmed);
+        await at('Results');
         await shot(mode + '-menu');
-        await tap('KeyP');
+        await tap('KeyJ');
         await at('Desk');
+        await page.keyboard.up('Space');
     }
     await page.goto(url + '?playtest=1&spectate=1');
     await at('Results');
-    await tap('ArrowDown');
-    await tap('KeyP');
-    await at('ConfirmRematch');
-    await tap('ArrowDown');
-    await tap('KeyP');
+    await tap('ArrowUp');
+    await tap('ArrowUp');
+    await tap('Space');
     await at('Fight');
     assert.equal((await state()).focus, 0);
     await tap('KeyE');
@@ -64,7 +65,7 @@ try {
     await tap('KeyQ');
     assert.equal((await state()).focus, 3, 'L1 wraps to the last living bot');
     assert.deepEqual(errors, []);
-    console.log('PASS: three full cinematic sequences, held input quarantine and L1/R1 spectator cycling.');
+    console.log('PASS: three full cinematic sequences, fresh Start to open results, one-step rematch and L1/R1 spectator cycling.');
 } finally {
     await browser.close();
 }

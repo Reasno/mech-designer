@@ -19,7 +19,6 @@ pub enum Page {
     Pause,
     TrainingComplete,
     Results,
-    ConfirmRematch,
     Confirm,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,7 +241,7 @@ impl Game {
             self.finish = None;
         }
         self.page = p;
-        self.row = 0;
+        self.row = if p == Page::Results { 2 } else { 0 };
         self.message.clear();
         self.event = 1
     }
@@ -322,10 +321,6 @@ impl Game {
             MatchMode::Duel => vec![0, 2],
             MatchMode::Duo | MatchMode::Spectate => vec![0, 1, 2, 3],
         }
-    }
-    /// Row zero leaves the results visible without an action selected.
-    pub fn result_choice(&self) -> Option<usize> {
-        self.row.checked_sub(1)
     }
     /// Spectator results only offer rematch, lineup and desk; piloted matches add hangar rows.
     pub fn result_count(&self) -> usize {
@@ -445,10 +440,7 @@ impl Game {
     pub fn simulate(&mut self, c: Cmd) {
         if self.page == Page::Finish {
             let shot = self.finish.as_mut().expect("finish shot");
-            shot.ticks += 1;
-            if shot.ticks >= FINISH_TICKS {
-                self.go(Page::Results);
-            }
+            shot.ticks = (shot.ticks + 1).min(FINISH_TICKS);
             return;
         }
         if self.page == Page::Fight {
@@ -794,7 +786,11 @@ impl Game {
                     }
                 }
             }
-            Page::Finish => {}
+            Page::Finish => {
+                if k.start && self.finish.as_ref().is_some_and(|shot| shot.ticks == FINISH_TICKS) {
+                    self.go(Page::Results);
+                }
+            }
             Page::Pause => {
                 self.row = mv(self.row, v, 3);
                 if k.b || k.start || (k.a && self.row == 0) {
@@ -830,37 +826,21 @@ impl Game {
                 }
             }
             Page::Results => {
-                if v != 0 {
-                    let n = self.result_count();
-                    self.row = 1 + self.result_choice().map_or_else(
-                        || if v > 0 { 0 } else { n - 1 },
-                        |row| mv(row, v, n),
-                    );
-                } else if k.start {
-                    match self.result_choice() {
-                        Some(0) => self.go(Page::ConfirmRematch),
-                        Some(1) => self.go(Page::Brief),
-                        _ => self.go(Page::Desk),
-                    }
-                } else if k.a {
-                    if let Some(row) = self.result_choice().filter(|&row| row >= 3) {
-                        let i = self.active_slots()[row - 3];
-                        self.designer = self.lineup[i].clone();
-                        self.edit = None;
-                        self.name(Page::Results)
-                    }
-                }
-            }
-            Page::ConfirmRematch => {
                 if k.b {
-                    self.go(Page::Results)
+                    self.go(Page::Desk);
                 } else if v != 0 {
-                    self.row = mv(self.row, v, 2);
-                } else if k.start {
-                    if self.row == 1 {
-                        self.start()
-                    } else {
-                        self.go(Page::Results)
+                    self.row = mv(self.row, v, self.result_count());
+                } else if k.a {
+                    match self.row {
+                        0 => self.start(),
+                        1 => self.go(Page::Brief),
+                        2 => self.go(Page::Desk),
+                        row => {
+                            let i = self.active_slots()[row - 3];
+                            self.designer = self.lineup[i].clone();
+                            self.edit = None;
+                            self.name(Page::Results);
+                        }
                     }
                 }
             }
@@ -969,6 +949,7 @@ mod name_tests {
         for _ in 0..FINISH_TICKS {
             g.simulate(Cmd::default());
         }
+        g.input(Key { start: true, ..Key::default() });
         assert_eq!(g.page, Page::Results);
         assert!(g.reward.is_none());
         assert!(g.garage.unlocked.is_empty());

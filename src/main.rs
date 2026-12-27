@@ -22,7 +22,6 @@ struct App {
     ui: ui::Ui,
     input: Input,
     previous: u32,
-    results_armed: bool,
     accum: f32,
     clock: f32,
     bench_turn: f32,
@@ -122,9 +121,6 @@ impl App {
             burst: k.select,
         };
         let old = self.g.page;
-        if old != Page::Results {
-            self.results_armed = false;
-        }
         let prior_tick = self.g.battle.as_ref().map_or(0, |b| b.tick);
         self.g.event = 0;
         if self.bench.is_some() {
@@ -133,12 +129,6 @@ impl App {
                     self.g.battle.as_mut().unwrap().advance(None)
                 }
             }
-        } else if active && old == Page::Results && !self.results_armed {
-            // A fresh press in the menu must follow a fully released frame.
-            self.results_armed = axis == (0, 0) && ![
-                B::A, B::B, B::X, B::Y, B::Start, B::Select, B::L1, B::L2, B::R1, B::R2,
-                B::Up, B::Down, B::Left, B::Right,
-            ].into_iter().any(held);
         } else if active {
             self.g.input(k)
         } else if old == Page::Fight {
@@ -146,7 +136,7 @@ impl App {
         }
         if self.bench.is_some() {
             self.accum = DT;
-        } else if old == Page::Finish {
+        } else if old == Page::Finish && self.g.page == Page::Finish {
             if active {
                 self.accum += dt;
                 while self.accum >= DT && self.g.page == Page::Finish {
@@ -316,7 +306,7 @@ impl App {
             self.bench_turn,
             self.technique_preview.as_ref(),
         );
-        self.ui.draw(&self.g, self.clock, self.results_armed);
+        self.ui.draw(&self.g, self.clock);
         unsafe { r::EndDrawing() }
         if self.bench.is_some() {
             let now = unsafe { r::GetTime() };
@@ -353,7 +343,6 @@ impl App {
             if let Some(shot) = &self.g.finish {
                 state["finish"] = serde_json::json!([shot.ticks, shot.hero, shot.impact.is_some() as u8]);
             }
-            state["resultsArmed"] = self.results_armed.into();
             if let Some(tutorial) = &self.g.tutorial {
                 state["lesson"] = tutorial.lesson.number().into();
             }
@@ -570,7 +559,6 @@ fn main() {
         ui: ui::Ui::load(&root),
         input: Input::default(),
         previous: 0,
-        results_armed: false,
         prior_axis: (0, 0),
         accum: 0.,
         clock: 0.,

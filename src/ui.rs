@@ -225,7 +225,7 @@ impl Ui {
         let ty = y + (h - glyph) / 2;
         self.txt(tx, ty, label, 1, color);
     }
-    pub fn draw(&self, g: &Game, now: f32, results_armed: bool) {
+    pub fn draw(&self, g: &Game, now: f32) {
         let d = g.preview();
         if !matches!(g.page, Page::Desk | Page::Parts) && self.bench_selection.get().0 != g.page {
             self.bench_selection.set((g.page, 0, now));
@@ -578,6 +578,10 @@ impl Ui {
                     }
                 };
                 self.rect(0, 0, 640, 41, DEEP);
+                if shot.ticks == FINISH_TICKS {
+                    self.rect(191, 5, 258, 31, 0xffdfac);
+                    self.centered(320, 9, "按 START 查看结算", 3, 0x172e32);
+                }
                 self.rect(0, 422, 640, 58, DEEP);
                 self.rect(19, 438, 3, 25, hue);
                 self.txt(29, 433, title, 3, hue);
@@ -623,8 +627,7 @@ impl Ui {
                     self.txt(97, 126, &format!("键盘  {}", lesson.keyboard()), 0, 0xc5d6c7);
                 }
             }
-            Page::Results | Page::ConfirmRematch => {
-                let confirming = g.page == Page::ConfirmRematch;
+            Page::Results => {
                 let b = g.battle.as_ref().unwrap();
                 let m = &b.bots[0];
                 let end = b.outcome.unwrap();
@@ -756,32 +759,16 @@ impl Ui {
                 let (start, step) = (323, 38);
                 let slots = g.active_slots();
                 let names = ["同阵容再战", "调整阵容", "返回工作台"];
-                let choice = if confirming { Some(0) } else { g.result_choice() };
-                let base = choice.unwrap_or(0) / 3 * 3;
+                let base = g.row / 3 * 3;
                 for i in base..(base + 3).min(g.result_count()) {
                     let n = if i < 3 {
                         names[i].into()
                     } else {
                         format!("收藏：{}", g.lineup[slots[i - 3]].name)
                     };
-                    self.line(10, start + ((i - base) * step) as i32, 237, &n, choice == Some(i))
+                    self.line(10, start + ((i - base) * step) as i32, 237, &n, g.row == i)
                 }
-                if confirming {
-                    self.rect(123, 126, 394, 225, DEEP);
-                    self.rect(126, 129, 388, 219, INK);
-                    self.rect(126, 129, 388, 4, BRASS);
-                    self.centered(320, 147, "确认再战？", 4, PAPER);
-                    self.centered(320, 196, "沿用本场阵容和场地", 1, DIM);
-                    self.line(148, 239, 344, "返回结算", g.row == 0);
-                    self.line(148, 286, 344, "开始下一局", g.row == 1);
-                    self.foot("上下 选择   START 确认   B 取消")
-                } else if !results_armed {
-                    self.foot("松开按键后继续")
-                } else if g.mode == mech_designer::flow::MatchMode::Spectate {
-                    self.foot("上下 选择   START 结束结算")
-                } else {
-                    self.foot("上下 选择   A 收藏   START 结束结算")
-                }
+                self.foot("上下 选择   A 确认   B 返回工作台")
             }
         }
     }

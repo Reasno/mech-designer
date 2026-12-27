@@ -280,65 +280,29 @@ fn pause_results_archive_and_rematch() {
     }
     assert_eq!(g.battle.as_ref().unwrap().tick, final_tick);
     g.simulate(Cmd::default());
-    assert_eq!(g.page, Page::Results);
-    let roster = g.lineup.clone();
-    let finished_tick = g.battle.as_ref().unwrap().tick;
-    let accept = Key {
-        a: true,
-        ..Key::default()
-    };
+    for _ in 0..180 {
+        g.input(Key { a: true, b: true, ..Key::default() });
+        g.simulate(Cmd::default());
+    }
+    assert_eq!(g.page, Page::Finish);
+    assert_eq!(g.battle.as_ref().unwrap().tick, final_tick);
     let start = Key {
         start: true,
         ..Key::default()
     };
-    let down = Key {
-        down: true,
+    g.input(start);
+    assert_eq!(g.page, Page::Results);
+    let roster = g.lineup.clone();
+    let accept = Key {
+        a: true,
         ..Key::default()
     };
-    let back = Key {
-        b: true,
-        ..Key::default()
-    };
-    g.input(back);
-    assert_eq!(g.page, Page::Results);
-    for _ in 0..3 {
-        g.input(accept);
-    }
-    assert_eq!(g.page, Page::Results);
-    assert_eq!(g.result_choice(), None);
-    g.input(Key { a: true, ..down });
-    assert_eq!(g.page, Page::Results);
-    assert_eq!(g.result_choice(), Some(0));
-    g.input(accept);
-    assert_eq!(g.page, Page::Results);
-    g.input(start);
-    assert_eq!(g.page, Page::ConfirmRematch);
-    g.input(accept);
-    assert_eq!(g.page, Page::ConfirmRematch);
-    g.input(start);
-    assert_eq!(g.page, Page::Results);
-    g.input(accept);
-    assert_eq!(g.page, Page::Results);
-    assert_eq!(g.battle.as_ref().unwrap().tick, finished_tick);
-
-    g.input(down);
-    g.input(start);
-    g.input(Key {
-        down: true,
-        ..accept
-    });
-    assert_eq!(g.page, Page::ConfirmRematch);
-    g.input(back);
-    assert_eq!(g.page, Page::Results);
-    assert_eq!(g.result_choice(), None);
+    assert_eq!(g.row, 2);
     assert_eq!(g.battle.as_ref().unwrap().outcome, Some(Outcome::Winner(0)));
-
-    g.input(down);
-    g.input(start);
-    g.input(down);
+    for _ in 0..2 {
+        g.input(Key { up: true, ..Key::default() });
+    }
     g.input(accept);
-    assert_eq!(g.page, Page::ConfirmRematch);
-    g.input(start);
     assert_eq!(g.page, Page::Fight);
     assert_eq!(g.lineup, roster);
     assert_eq!(g.battle.as_ref().unwrap().bank, [6000; 2]);
@@ -415,6 +379,7 @@ fn s_rank_grants_and_persists_livery_in_flow() {
     for _ in 0..mech_designer::flow::FINISH_TICKS {
         g.simulate(Cmd::default());
     }
+    g.input(Key { start: true, ..Key::default() });
     assert_eq!(g.page, Page::Results);
     let id = g.reward.expect("S rank awards a livery");
     assert!(id >= 1 && (id as usize) < LIVERIES.len());
@@ -434,6 +399,7 @@ fn lower_rank_does_not_grant_livery() {
     for _ in 0..mech_designer::flow::FINISH_TICKS {
         g.simulate(Cmd::default());
     }
+    g.input(Key { start: true, ..Key::default() });
     assert_eq!(g.page, Page::Results);
     assert_eq!(g.reward, None);
     assert!(g.garage.unlocked.is_empty());

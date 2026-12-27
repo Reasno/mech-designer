@@ -112,7 +112,7 @@ pub fn draw(
     m.vertices = 0;
     m.draws = 0;
     let fight = matches!(g.page, Page::Fight | Page::Finish | Page::Pause | Page::TrainingComplete);
-    let results = matches!(g.page, Page::Results | Page::ConfirmRematch);
+    let results = g.page == Page::Results;
     let workbench = matches!(g.page, Page::Desk | Page::Parts);
     unsafe { r::ClearBackground(color(if fight { 0x19353e } else { 0x335458 })) };
     if !fight {
