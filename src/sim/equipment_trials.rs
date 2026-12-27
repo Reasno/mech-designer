@@ -315,6 +315,40 @@ mod parry_and_control {
     }
 
     #[test]
+    fn ai_keeps_moving_instead_of_circling_forever() {
+        use crate::test_designs::combat_builds;
+        for map in 0..3 {
+            let builds = combat_builds();
+            let mut b = Battle::new(
+                map,
+                vec![builds[0].clone(), builds[1].clone()],
+                91 + map as u64,
+            );
+            let start = [
+                [b.bots[0].x, b.bots[0].z],
+                [b.bots[1].x, b.bots[1].z],
+            ];
+            let mut moved: [f32; 2] = [0.; 2];
+            for _ in 0..5400 {
+                b.advance(None);
+                for i in 0..2 {
+                    moved[i] = moved[i].max(
+                        (b.bots[i].x - start[i][0]).hypot(b.bots[i].z - start[i][1]),
+                    );
+                }
+                if b.outcome.is_some() {
+                    break;
+                }
+            }
+            assert!(
+                moved[0] > 6. && moved[1] > 6.,
+                "map {map} bot displacement {:?}",
+                moved
+            );
+        }
+    }
+
+    #[test]
     fn death_interrupts_active_burst_and_overdrive() {
         let mut b = rig([2, 2, 0, 0, 0], false);
         b.bots[1].burst = 6.;

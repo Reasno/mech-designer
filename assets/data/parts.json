@@ -254,7 +254,7 @@
         "name": "海墙截击",
         "cost": 300,
         "cooldown": 10,
-        "effect": "正面扇扫，截断飞弹并迟滞敌机",
+        "effect": "正面扇扫，截弹迟滞",
         "windup": 0.24,
         "range": 3.6,
         "power": 162
@@ -264,7 +264,7 @@
         "name": "猎隼分袭",
         "cost": 350,
         "cooldown": 11,
-        "effect": "放出三架猎隼，切断追踪并减速",
+        "effect": "猎隼分袭，断导减速",
         "windup": 0.28,
         "range": 13,
         "power": 138
@@ -274,7 +274,7 @@
         "name": "断层贯射",
         "cost": 400,
         "cooldown": 13,
-        "effect": "沿标线贯穿，命中后大幅减速",
+        "effect": "贯穿射线，命中减速",
         "windup": 0.52,
         "range": 15,
         "power": 166
@@ -284,7 +284,7 @@
         "name": "深锚震击",
         "cost": 450,
         "cooldown": 12,
-        "effect": "标记落点，震击减速并短暂定身",
+        "effect": "震击落点，减速定身",
         "windup": 0.7,
         "range": 12,
         "power": 178
@@ -294,7 +294,7 @@
         "name": "堡垒护幕",
         "cost": 500,
         "cooldown": 14,
-        "effect": "先护自身，再护友机；护盾免疫减速定身",
+        "effect": "护己护友，免疫控制",
         "windup": 0.22,
         "range": 3,
         "power": 185

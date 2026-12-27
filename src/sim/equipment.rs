@@ -23,6 +23,15 @@ pub(super) struct Equipment {
     pub ram: bool,
     pub guard_engaged: bool,
     pub parry: f32,
+    // Persistent AI movement memory; reset with the loadout on respawn.
+    pub ai_side: f32,
+    pub ai_mode: u8,
+    pub ai_until: u32,
+    pub ai_stuck: u8,
+    pub ai_prev: [f32; 2],
+    pub ai_anchor: [f32; 2],
+    pub ai_anchor_dist: f32,
+    pub ai_anchor_tick: u32,
 }
 impl Bot {
     pub fn survey_lock(&self) -> bool {

@@ -686,15 +686,11 @@ impl Battle {
             .filter(|&j| self.bots[j].team != self.bots[i].team && self.bots[j].alive())
             .collect()
     }
-    fn ai(&self, i: usize) -> Cmd {
-        let b = &self.bots[i];
-        let t = &self.bots[b.target];
-        if !t.alive() {
+    fn ai(&mut self, i: usize) -> Cmd {
+        let target_idx = self.bots[i].target;
+        if !self.bots[target_idx].alive() {
             return Cmd::default();
         }
-        let d = dist(b, t);
-        let toward = norm(t.x - b.x, t.z - b.z);
-        let sight = arena::clear(self.map, b.pos(), t.pos());
         let phase = (self
             .rng
             .0
@@ -702,79 +698,214 @@ impl Battle {
             .rotate_right((i as u32 + 1) * 11)
             % 211) as u32;
         let clock = self.tick + i as u32 * 41 + phase;
-        let side = if (clock / 125 + i as u32) % 2 == 0 {
-            1.
-        } else {
-            -1.
-        };
-        let (range, retreat, strafe, rush) = match b.burst_kind() {
-            BurstKind::Mobility => (7.7, 2.8, 0.88, 0.18),
-            BurstKind::Shooting => (8.5, 3.4, 0.82, 0.12),
-            BurstKind::Raging => (7.8, 2.2, 0.76, if t.guard { 0.68 } else { 0.22 }),
-        };
-        let mut z = if d > range { 0.95 } else if d < retreat { -0.32 } else { rush };
-        let mut x = if d > range + 1. { -0.16 * side } else { -strafe * side };
-        if b.d.parts[3]==5 && sight && d<6.5 {z=-0.9;}
-        if !sight {
-            let flank = if b.x.abs() > 1. {
-                b.x.signum()
-            } else if i % 2 == 0 {
-                -1.
-            } else {
-                1.
+        let (x, z) = {
+            let (tx, tz) = {
+                let t = &self.bots[target_idx];
+                (t.x, t.z)
             };
-            let waypoint = if self.map == 1 {
-                [flank * 8., if b.x.abs() < 6. { b.z } else { t.z }]
-            } else {
-                [t.x + side * 3., t.z]
+            let ally = self
+                .bots
+                .iter()
+                .enumerate()
+                .find(|(j, a)| *j != i && a.team == self.bots[i].team && a.alive() && a.hp < a.max / 2)
+                .map(|(_, a)| (a.x, a.z));
+            let map = self.map;
+            let bot_count = self.bots.len();
+            let b = &mut self.bots[i];
+            let (bx, bz, by) = (b.x, b.z, b.y);
+            let d = (tx - bx).hypot(tz - bz);
+            let toward = norm(tx - bx, tz - bz);
+            let sight = arena::clear(map, [bx, by + 0.6, bz], [tx, by + 0.6, tz]);
+            let wr = b.d.p(3).n("range");
+            let archetype_band = match b.burst_kind() {
+                BurstKind::Mobility => (wr * 0.40, wr * 0.90),
+                BurstKind::Shooting => (wr * 0.55, wr * 0.96),
+                BurstKind::Raging => (0., wr * 0.50),
             };
-            let v = norm(waypoint[0] - b.x, waypoint[1] - b.z);
-            x = v.1 * toward.0 - v.0 * toward.1;
-            z = v.0 * toward.0 + v.1 * toward.1;
-        }
+            // Weapon-specific engagement bands express each weapon's identity.
+            let arm = b.d.parts[3];
+            let (lo, hi) = match arm {
+                0 => (7.0, 13.0),
+                1 => (5.5, 10.5),
+                2 => (5.5, 10.5),
+                3 => (9.0, 16.0),
+                4 => (2.2, 5.2),
+                5 => (4.5, 7.5),
+                _ => archetype_band,
+            };
+            let tank = b.d.p(2).n("tank");
+            let low_fuel = b.fuel < tank * if b.d.parts[2] == 1 { 0.30 } else { 0.22 }
+                && !b.hot;
+            let raging = b.burst_kind() == BurstKind::Raging;
+            let base = b.d.parts[1];
+
+            let e = &mut b.equipment;
+            if e.ai_side == 0. {
+                e.ai_side = if i % 2 == 0 { 1. } else { -1. };
+            }
+            // Stuck detection over the last six-tick decision interval.
+            let moved = (bx - e.ai_prev[0]).hypot(bz - e.ai_prev[1]);
+            let wants_move = true;
+            if wants_move && moved < 0.10 && e.ai_mode != 4 {
+                e.ai_stuck = e.ai_stuck.saturating_add(1);
+            } else {
+                e.ai_stuck = e.ai_stuck.saturating_sub(1);
+            }
+            let stuck = e.ai_stuck >= 2;
+            let want_mode: u8 = if low_fuel {
+                4
+            } else if !sight || stuck {
+                3
+            } else if d > hi {
+                0
+            } else if d < lo && !raging {
+                2
+            } else {
+                1
+            };
+            // Commit to a mode so the AI does not oscillate every frame.
+            if self.tick >= e.ai_until || (e.ai_mode == 4) != (want_mode == 4) {
+                e.ai_mode = want_mode;
+                e.ai_until = self.tick
+                    + match want_mode {
+                        0 => 36,
+                        1 => 72,
+                        2 => 24,
+                        3 => 42,
+                        _ => 48,
+                    };
+            }
+            let mut mode = e.ai_mode;
+            if stuck && mode != 3 {
+                e.ai_side *= -1.;
+                mode = 3;
+                e.ai_until = self.tick + 42;
+                e.ai_stuck = 0;
+            }
+            // Break long circling loops: if strafing for 4 s without closing,
+            // force a direct engagement.
+            if mode == 1 {
+                if e.ai_anchor_tick == 0 {
+                    e.ai_anchor = [bx, bz];
+                    e.ai_anchor_dist = d;
+                    e.ai_anchor_tick = self.tick;
+                } else if self.tick - e.ai_anchor_tick >= 240 {
+                    if (d - e.ai_anchor_dist).abs() < 1.2 {
+                        e.ai_side *= -1.;
+                        mode = 0;
+                        e.ai_until = self.tick + 48;
+                    }
+                    e.ai_anchor = [bx, bz];
+                    e.ai_anchor_dist = d;
+                    e.ai_anchor_tick = self.tick;
+                }
+            } else {
+                e.ai_anchor_tick = 0;
+            }
+
+            let side = e.ai_side;
+            let mut world = match mode {
+                0 => toward,
+                2 => (-toward.0, -toward.1),
+                1 => (-toward.1 * side, toward.0 * side),
+                4 => (-toward.0 * 0.7, -toward.1 * 0.7),
+                _ => {
+                    // Flank around cover, choosing a point with a clear path.
+                    let mut candidates: Vec<[f32; 2]> = Vec::new();
+                    let perp = (-toward.1 * side, toward.0 * side);
+                    candidates.push([tx + perp.0 * 3.4, tz + perp.1 * 3.4]);
+                    candidates.push([tx - perp.0 * 3.4, tz - perp.1 * 3.4]);
+                    if self.map == 1 {
+                        candidates.push([side * 8., if bx.abs() < 6. { bz } else { tz }]);
+                    }
+                    let mut chosen = None;
+                    for c in &candidates {
+                        let v = norm(c[0] - bx, c[1] - bz);
+                        let probe = [bx + v.0 * 1.8, bz + v.1 * 1.8];
+                        if arena::clear(map, [bx, by + 0.6, bz], [probe[0], by + 0.6, probe[1]]) {
+                            chosen = Some(v);
+                            break;
+                        }
+                    }
+                    chosen.unwrap_or(toward)
+                }
+            };
+            // Tracked bases commit to straight lines; reduce rapid circling.
+            if base == 4 && mode == 1 {
+                world = norm(world.0 * 0.5 + toward.0 * 0.5, world.1 * 0.5 + toward.1 * 0.5);
+            }
+            // 2v2: briefly support a damaged, distant ally without abandoning target.
+            if bot_count == 4 && sight {
+                if let Some((ax, az)) = ally {
+                    let gap = (ax - bx).hypot(az - bz);
+                    if gap > 9. && d > 4. {
+                        let v = norm(ax + side * 0.9 - bx, az - bz);
+                        world = norm(world.0 * 0.45 + v.0 * 0.55, world.1 * 0.45 + v.1 * 0.55);
+                    }
+                }
+            }
+            // Rotate away from blocked geometry; never keep pushing a wall.
+            let probe = [bx + world.0 * 1.6, bz + world.1 * 1.6];
+            if !arena::clear(map, [bx, by + 0.6, bz], [probe[0], by + 0.6, probe[1]]) {
+                let mut found = None;
+                for rot in [0.6, -0.6, 1.2, -1.2, side * 1.57] {
+                    let (s, c) = rot.sin_cos();
+                    let v = (world.0 * c - world.1 * s, world.0 * s + world.1 * c);
+                    let p2 = [bx + v.0 * 1.6, bz + v.1 * 1.6];
+                    if arena::clear(map, [bx, by + 0.6, bz], [p2[0], by + 0.6, p2[1]]) {
+                        found = Some(v);
+                        break;
+                    }
+                }
+                if let Some(v) = found {
+                    world = v;
+                }
+            }
+            e.ai_prev = [bx, bz];
+            // Convert world direction into camera-relative stick axes.
+            let (wx, wz) = world;
+            (wz * toward.0 - wx * toward.1, wx * toward.0 + wz * toward.1)
+        };
+        let b = &self.bots[i];
+        let t = &self.bots[target_idx];
+        let d = dist(b, t);
+        let sight = arena::clear(self.map, b.pos(), t.pos());
         let threat = self
             .shots
             .iter()
             .any(|s| s.target == i && s.wait <= 0. && (s.p[0] - b.x).hypot(s.p[2] - b.z) < 3.);
         let style = b.style();
         let step = threat && clock % 32 < 12 && !b.hot && b.fuel >= style.step_cost + 7.;
-        let answer_close = b.shield_counter_ready() && sight && d<2.15;
+        let answer_close = b.shield_counter_ready() && sight && d < 2.15;
         let guard = answer_close || !step
             && threat
             && b.counter <= 0.
             && ((b.fuel >= style.step_cost + 17. && !b.hot) || (b.guard && b.fuel > 12.));
-        let ally = self
+        let guard_ally = self
             .bots
             .iter()
             .enumerate()
-            .find(|(j, a)| *j != i && a.team == b.team && a.alive())
-            .map(|(_, a)| a);
-        let guard_ally = ally.is_some_and(|a| a.hp < a.max / 2 && dist(b, a) < 2.3);
-        if let Some(a) = ally {
-            let gap = dist(b, a);
-            if sight
-                && ((gap > 9. && d > 4.)
-                    || (a.act == Action::Land && a.hp < a.max / 2 && gap > 1.15 && gap < 5.))
-            {
-                let v = norm(a.x + side * 0.9 - b.x, a.z - b.z);
-                x = v.1 * toward.0 - v.0 * toward.1;
-                z = v.0 * toward.0 + v.1 * toward.1;
-            }
-        }
+            .any(|(j, a)| j != i && a.team == b.team && a.alive() && a.hp < a.max / 2 && dist(b, a) < 2.3);
         let change = self.bots.len() == 4
             && clock % 132 < 6
-            && (!sight || ally.is_some_and(|a| a.target == b.target && d > 9.));
-        let stay= b.d.parts[2]==1 && b.fuel<b.d.p(2).n("tank")*0.3 && !threat && !b.hot;
-        if stay {x=0.;z=0.;}
-        let twin_follow=b.d.parts[2]==4 && b.equipment.pulse>0. && b.act==Action::Idle && d>4.;
-        let pivot_boost=b.d.parts[2]==2 && b.act==Action::Dash && b.equipment.steer && threat;
-        if pivot_boost {x=side;z=0.;}
+            && (!sight || self.bots.iter().any(|a| {
+                a.team == b.team && a.alive() && a.target == b.target && d > 9.
+            }));
+        let twin_follow = b.d.parts[2] == 4 && b.equipment.pulse > 0. && b.act == Action::Idle && d > 4.;
+        let pivot_boost = b.d.parts[2] == 2 && b.act == Action::Dash && b.equipment.steer && threat;
+        let mut x = x;
+        let mut z = z;
+        if pivot_boost {
+            x = b.equipment.ai_side;
+            z = 0.;
+        }
+        let melee_range = if b.burst_kind() == BurstKind::Raging { 2.1 } else { 1.75 };
         Cmd {
             x,
             z,
-            shoot: sight && d < b.d.p(3).n("range") && (b.d.parts[3]!=5 || d>4.7),
+            shoot: sight && d < b.d.p(3).n("range") && (b.d.parts[3] != 5 || d > 4.7),
             sub: sight && d < 14. && clock % 70 < 14,
-            melee: answer_close || d < 1.7,
+            melee: answer_close || d < melee_range,
             skill: match b.d.parts[4] {
                 0 => sight && (d < 3.4 || threat),
                 1 => sight && d < 12.,
@@ -783,9 +914,12 @@ impl Battle {
                 4 => guard_ally || threat || (d < 6. && b.hp < b.max * 2 / 3),
                 _ => (sight && d < 9.) || b.fuel < b.d.p(2).n("tank") * 0.47,
             },
-            jump: (!sight && clock % 100 < 6) || clock % 210 < 6 || (b.d.parts[1]==3 && b.equipment.rebound>0. && threat),
-            rise: (!sight && clock % 100 < 28) || (b.d.parts[2]==5 && b.act==Action::Dash && d>8. && !threat),
-            dash: twin_follow || (!threat && d > 11. && clock % 100 < 6),
+            jump: (!sight && clock % 100 < 6)
+                || b.equipment.ai_stuck >= 2
+                || (b.d.parts[1] == 3 && b.equipment.rebound > 0. && threat),
+            rise: (!sight && clock % 100 < 28) || (b.d.parts[2] == 5 && b.act == Action::Dash && d > 8. && !threat),
+            dash: twin_follow
+                || (!threat && d > if b.burst_kind() == BurstKind::Raging { 12. } else { 10. } && clock % 100 < 6),
             step: step && !answer_close,
             guard,
             lock: change,
