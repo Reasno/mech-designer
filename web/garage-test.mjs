@@ -103,7 +103,33 @@ try {
     assert.deepEqual(libraryCopy.slice(0, 2), copies);
     assert.equal(libraryCopy.length, 3);
     assert.notEqual(libraryCopy[2].id, copies[0].id);
-    assert.deepEqual(libraryCopy[2].design, copies[0].design);
+    assert.deepEqual(libraryCopy[2].design, { ...copies[0].design, name: copies[0].design.name + 'V2' });
+
+    // Select renames the selected slot; the career record is untouched.
+    await choose('ArrowUp', 'ArrowUp');
+    await at('Library');
+    const career = { kills: 9, deaths: 4, wins: 5, matches: 10 };
+    await page.evaluate(d => {
+        const g = JSON.parse(gizletInput.storage.getItem('mech.designer'));
+        g.entries[0].stats = d;
+        gizletInput.storage.setItem('mech.designer', JSON.stringify(g));
+    }, career);
+    await page.reload();
+    await at('Desk');
+    await choose('ArrowUp', 'ArrowUp');
+    await at('Library');
+    await tap('KeyO');
+    await at('Name');
+    await tap('KeyU');
+    await tap('KeyP');
+    await at('Library');
+    const renamed = (await saved()).entries[0];
+    assert.match(renamed.design.name, callsign);
+    assert.deepEqual(renamed.stats, career);
+    assert.equal((await saved()).entries.length, 3);
+    await tap('KeyJ');
+    await at('Desk');
+
     await choose('ArrowUp');
     await at('Brief');
 

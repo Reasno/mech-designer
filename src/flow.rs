@@ -217,6 +217,8 @@ pub struct Game {
     pub picked: usize,
     name_source: Option<Design>,
     name_return: (Page, usize),
+    rename_id: Option<u32>,
+    match_ids: Vec<Option<u32>>,
     pub exit: bool,
     pub turn: f32,
     pub event: u8,
@@ -305,6 +307,8 @@ impl Game {
             picked: 0,
             name_source: None,
             name_return: (Page::Desk, 0),
+            rename_id: None,
+            match_ids: Vec::new(),
             exit: false,
             turn: 0.,
             event: 0,
@@ -338,6 +342,7 @@ impl Game {
             NamePrefill::Versioned => versioned_name(&base),
         };
         self.name_source = source;
+        self.rename_id = None;
         self.name_return = (self.page, self.row);
         self.ime = Ime::gizlet_zh();
         self.kb = 0;
@@ -385,13 +390,28 @@ impl Game {
     }
 
     fn save_name(&mut self) {
-        if self.typed.trim().is_empty() {
+        let name = self.typed.trim().to_string();
+        if name.is_empty() {
             self.message = "请先输入名字".into();
-        } else {
-            let mut design = self.name_source.as_ref().unwrap_or(&self.designer).clone();
-            design.name = self.typed.trim().into();
-            self.store(design, None);
+            return;
         }
+        if let Some(id) = self.rename_id.take() {
+            match self.garage.rename(id, &name) {
+                Ok(()) => {
+                    self.dirty = true;
+                    self.ime.cancel();
+                    let (page, row) = self.name_return;
+                    self.go(page);
+                    self.row = row;
+                    self.message = "已重命名".into();
+                }
+                Err(e) => self.message = e.into(),
+            }
+            return;
+        }
+        let mut design = self.name_source.as_ref().unwrap_or(&self.designer).clone();
+        design.name = name;
+        self.store(design, None);
     }
     fn store(&mut self, design: Design, id: Option<u32>) {
         match self.garage.store(design.clone(), id) {
@@ -448,6 +468,20 @@ impl Game {
             return saved.design.clone();
         }
         Design { name: BENCH_BATTLE_NAME.into(), ..self.designer.clone() }
+    }
+    /// Garage slot backing a lineup entrant, if any. Unsaved bench and
+    /// random designs have no career record.
+    fn source_id(&self, i: usize) -> Option<u32> {
+        match self.sources[i] {
+            LineupSource::Hangar(id) => Some(id),
+            LineupSource::Bench => self.edit.filter(|id| {
+                self.garage
+                    .entries
+                    .iter()
+                    .any(|e| e.id == *id && e.design == self.designer)
+            }),
+            LineupSource::Random => None,
+        }
     }
     fn pick(&mut self, i: usize, source: LineupSource) {
         let design = match source {
@@ -564,11 +598,13 @@ impl Game {
         self.tutorial = None;
         if self.mode == MatchMode::LastStanding {
             let roster = std::array::from_fn(|i| self.lineup[i].clone());
+            self.match_ids = (0..4).map(|i| self.source_id(i)).collect();
             let battle = Battle::last_standing(self.map, roster, self.rng.next() as u64);
             self.enter_match(battle, self.watch);
             return;
         }
         let slots = self.active_slots();
+        self.match_ids = slots.iter().map(|i| self.source_id(*i)).collect();
         let r: Vec<_> = slots.iter().map(|i| self.lineup[*i].clone()).collect();
         self.begin_match(r, self.watch);
     }
@@ -597,15 +633,33 @@ impl Game {
             return;
         }
         let roster = pair.map(|seed| cup.entrants[seed].clone()).into();
+        self.match_ids = pair.map(|seed| self.source_id(seed)).to_vec();
         if skip_ai {
             let mut battle = Battle::new(self.map, roster, self.rng.next() as u64);
             while battle.outcome.is_none() {
                 battle.advance(None);
             }
+            let rows = Self::career_rows(&battle);
+            let winner = match battle.outcome {
+                Some(Outcome::Winner(t)) => Some(t),
+                _ => None,
+            };
+            if self.garage.record_match(
+                &self.match_ids,
+                battle.training,
+                battle.drill,
+                winner,
+                &rows,
+            ) {
+                self.dirty = true;
+            }
             self.tournament.as_mut().unwrap().record(&battle, || (self.rng.next() & 1) as usize);
         } else {
             self.begin_match(roster, watch);
         }
+    }
+    fn career_rows(b: &Battle) -> Vec<(u16, u16, usize)> {
+        b.bots.iter().map(|u| (u.kills, u.deaths, u.team)).collect()
     }
     pub fn simulate(&mut self, c: Cmd) {
         if self.page == Page::Finish {
@@ -638,6 +692,20 @@ impl Game {
             self.event = self.event.max(b.cue);
             if let Some(outcome) = b.outcome {
                 if b.drill {self.drill();return;}
+                let rows = Self::career_rows(b);
+                let winner = match b.outcome {
+                    Some(Outcome::Winner(t)) => Some(t),
+                    _ => None,
+                };
+                if self.garage.record_match(
+                    &self.match_ids,
+                    b.training,
+                    b.drill,
+                    winner,
+                    &rows,
+                ) {
+                    self.dirty = true;
+                }
                 let rank = if let Some(cup) = &mut self.tournament {
                     cup.record(b, || (self.rng.next() & 1) as usize);
                     cup.player_rank()
@@ -840,6 +908,7 @@ impl Game {
                 } else if k.b {
                     self.ime.cancel();
                     self.name_source = None;
+                    self.rename_id = None;
                     let (page, row) = self.name_return;
                     self.go(page);
                     self.row = row;
@@ -867,6 +936,15 @@ impl Game {
                         self.go(Page::Confirm)
                     } else if k.y {
                         self.name_new_design(Some(e.design), NamePrefill::Versioned);
+                    } else if k.select {
+                        self.rename_id = Some(e.id);
+                        self.name_source = None;
+                        self.typed = e.design.name.clone();
+                        self.name_return = (Page::Library, self.row);
+                        self.ime = Ime::gizlet_zh();
+                        self.kb = 0;
+                        self.cursor = 0;
+                        self.go(Page::Name);
                     }
                 }
             }
@@ -1124,6 +1202,59 @@ mod name_tests {
         assert_eq!(g.page, Page::Results);
         assert!(g.reward.is_none());
         assert!(g.garage.unlocked.is_empty());
+    }
+
+    #[test]
+    fn career_stats_record_garage_mech_even_when_ai_driven() {
+        let mut g = Game::new(Garage::default(), 7);
+        g.name_new_design(None, NamePrefill::First);
+        g.typed = "统计机".into();
+        g.save_name();
+        let id = g.edit.expect("saved slot");
+        // 2v2 spectator: the garage mech is piloted by AI but still counts.
+        g.mode = MatchMode::Duo;
+        g.watch = true;
+        g.sources[0] = LineupSource::Hangar(id);
+        g.sources[1] = LineupSource::Hangar(id);
+        g.sources[2] = LineupSource::Random;
+        g.sources[3] = LineupSource::Random;
+        g.refresh_lineup();
+        g.start();
+        let b = g.battle.as_mut().unwrap();
+        b.outcome = Some(Outcome::Winner(1));
+        b.bots[0].kills = 1;
+        b.bots[0].deaths = 1;
+        b.bots[1].kills = 2;
+        b.bots[1].deaths = 0;
+        g.simulate(Cmd::default());
+        let s = &g.garage.entries[0].stats;
+        assert_eq!(s.matches, 2);
+        assert_eq!(s.kills, 3);
+        assert_eq!(s.deaths, 1);
+        assert_eq!(s.wins, 0);
+        // Random opponents have no slot and are not recorded.
+        assert_eq!(g.garage.entries.len(), 1);
+    }
+
+    #[test]
+    fn select_renames_the_selected_garage_mech() {
+        let mut g = Game::new(Garage::default(), 1);
+        g.name_new_design(None, NamePrefill::First);
+        g.typed = "旧名".into();
+        g.save_name();
+        for _ in 0..8 {
+            g.input(Key { down: true, ..Default::default() });
+        }
+        g.input(Key { a: true, ..Default::default() });
+        assert_eq!(g.page, Page::Library);
+        g.input(Key { select: true, ..Default::default() });
+        assert_eq!(g.page, Page::Name);
+        assert_eq!(g.rename_id, Some(g.garage.entries[0].id));
+        g.typed = "新名".into();
+        g.save_name();
+        assert_eq!(g.page, Page::Library);
+        assert_eq!(g.garage.entries[0].design.name, "新名");
+        assert_eq!(g.rename_id, None);
     }
 
     #[test]

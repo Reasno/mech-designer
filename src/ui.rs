@@ -195,14 +195,14 @@ impl Ui {
         self.rect(0, 444, 640, 1, 0x95a79b);
         self.txt(14, 450, s, 0, INK)
     }
-    fn line(&self, x: i32, y: i32, w: i32, label: &str, sel: bool) {
+    fn line(&self, x: i32, y: i32, w: i32, label: &str, sel: bool, h: i32) {
         if sel {
-            self.rect(x, y, w, 33, MINT);
-            self.rect(x, y, 4, 33, 0xc59562);
+            self.rect(x, y, w, h, MINT);
+            self.rect(x, y, 4, h, 0xc59562);
             self.rect(x+w-13,y+4,8,2,0x92beab);
             self.rect(x+w-7,y+4,2,7,0x92beab);
         } else {
-            self.rect(x + 6, y + 32, w - 12, 1, RULE);
+            self.rect(x + 6, y + h - 1, w - 12, 1, RULE);
         }
         self.txt(
             x + 12,
@@ -349,8 +349,25 @@ impl Ui {
                     )
                 }
                 for i in (g.row / 8 * 8)..(g.row / 8 * 8 + 8).min(total) {
-                    let name = &g.garage.entries[i].design.name;
-                    self.line(8, 74 + (i % 8) as i32 * 44, 238, name, i == g.row)
+                    let e = &g.garage.entries[i];
+                    let y = 74 + (i % 8) as i32 * 44;
+                    self.line(8, y, 238, &e.design.name, i == g.row, 42);
+                    let rate = e
+                        .stats
+                        .win_rate()
+                        .map(|r| format!("{}%", (r * 100.).round()))
+                        .unwrap_or_else(|| "无".into());
+                    let sub = format!(
+                        "击坠 {}  被击坠 {}  胜率 {}",
+                        e.stats.kills, e.stats.deaths, rate
+                    );
+                    self.txt(
+                        20,
+                        y + 23,
+                        &sub,
+                        0,
+                        if i == g.row { 0xcfe0d3 } else { DIM },
+                    );
                 }
                 if total > 0 {
                     self.rect(258, 298, 375, 141, INK);
@@ -370,15 +387,30 @@ impl Ui {
                     for (row, label) in rows.iter().enumerate() {
                         self.txt(
                             268,
-                            333 + row as i32 * 25,
+                            330 + row as i32 * 21,
                             label,
                             0,
                             if row == 3 { MINT } else { PAPER },
                         );
                     }
+                    let s = &g.garage.entries[g.row].stats;
+                    let rate = s
+                        .win_rate()
+                        .map(|r| format!("{:.0}%", r * 100.))
+                        .unwrap_or_else(|| "无".into());
+                    self.txt(
+                        268,
+                        418,
+                        &format!(
+                            "生涯 {} 场  胜率 {}  击坠 {}  被击坠 {}",
+                            s.matches, rate, s.kills, s.deaths
+                        ),
+                        0,
+                        MINT,
+                    );
                 }
                 self.foot(if g.message.is_empty() {
-                    "A 载入   X 删除   Y 复制   B 返回"
+                    "A 载入   X 删除   Y 复制   Select 改名   B 返回"
                 } else {
                     &g.message
                 })
@@ -553,7 +585,7 @@ impl Ui {
                         ["继续对战", "返回工作台", "保存并退出"]
                     };
                     for (i, n) in options.iter().enumerate() {
-                        self.line(158, 188 + i as i32 * 46, 324, n, g.row == i)
+                        self.line(158, 188 + i as i32 * 46, 324, n, g.row == i, 33)
                     }
                 } else if let Some(tutorial) = &g.tutorial {
                     let lesson = tutorial.lesson;

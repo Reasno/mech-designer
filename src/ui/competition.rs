@@ -97,7 +97,7 @@ impl Ui {
             _ if g.watch => "开始观战",
             _ => "出击",
         };
-        self.line(20, 403, 600, action, g.row == first + slots.len());
+        self.line(20, 403, 600, action, g.row == first + slots.len(), 33);
         self.foot(if tutorial { "左右 切换赛制    START 开始    B 返回" }
             else { "上下 选项    左右 切换    Y 抽取    START 开始    B 返回" });
     }
@@ -150,7 +150,7 @@ impl Ui {
 
     pub(super) fn result_menu(&self, row: usize) {
         for (i, name) in ["同阵容再战", "调整阵容", "返回工作台"].into_iter().enumerate() {
-            self.line(10, 323 + i as i32 * 38, 237, name, row == i);
+            self.line(10, 323 + i as i32 * 38, 237, name, row == i, 33);
         }
         self.foot("上下 选择   A 确认   B 返回工作台");
     }
