@@ -30,7 +30,7 @@ await wait(()=>mechState.camera.every(angle=>angle===0));
 console.log('PASS: right stick yaw reverses left/right, pitch keeps its direction, and release eases back to lock-on.');
 await page.evaluate(()=>dispatchEvent(new Event('blur')));await wait(()=>mechState.page==='Pause');const t=(await state()).tick;await page.waitForTimeout(220);assert.equal((await state()).tick,t);await tap(9);await wait(()=>mechState.page==='Fight');await tap(9);await tap(13);await tap(1);await wait(()=>mechState.page==='Desk');
 await page.evaluate(()=>{gizletInput.storage.setItem('mech.designer','{');gizletInput.storage.setItem('mech.designer.bak','{')});await page.reload();await wait(()=>globalThis.mechState?.page==='Desk'&&mechState.entries===0);
-// 对战准备：十字键四向只移动光标；L1/R1 固定切换赛制；A 与右摇杆改高亮项
+// 对战准备：上下移动，左右改值，肩键切换赛制。
 await tap(8);await wait(()=>mechState.page==='Brief');
 assert.equal((await state()).row,0);assert.equal((await state()).mode,'Duel');
 await page.evaluate(()=>{testPad.axes=[0,0,.75,0]});
@@ -40,10 +40,13 @@ await page.waitForTimeout(120);assert.equal((await state()).mode,'Duo');
 await page.evaluate(()=>{testPad.axes=[0,0,-.75,0]});
 await wait(()=>mechState.mode==='Duel');
 await page.evaluate(()=>{testPad.axes=[0,0,0,0]});
-await tap(15);assert.equal((await state()).row,1);assert.equal((await state()).mode,'Duel');assert.equal((await state()).map,0);
-await tap(5);assert.equal((await state()).mode,'Duo');assert.equal((await state()).row,1);assert.equal((await state()).map,0);
-await tap(14);assert.equal((await state()).row,0);
+await tap(15);assert.equal((await state()).row,0);assert.equal((await state()).mode,'Duo');
+await tap(14);assert.equal((await state()).mode,'Duel');
+await page.screenshot({path:path.join(out,'battle-setup.png')});
 await tap(13);assert.equal((await state()).row,1);
+await tap(15);assert.equal((await state()).map,1);assert.equal((await state()).row,1);
+await tap(14);assert.equal((await state()).map,0);
+await tap(5);assert.equal((await state()).mode,'Duo');assert.equal((await state()).row,1);
 await tap(4);assert.equal((await state()).mode,'Duel');assert.equal((await state()).map,0);
 await page.evaluate(()=>{testPad.axes=[0,0,.75,0]});
 await wait(()=>mechState.map===1);
@@ -54,5 +57,10 @@ await wait(()=>mechState.map===0);
 await page.evaluate(()=>{testPad.axes=[0,0,0,0]});
 await tap(1);assert.equal((await state()).map,1);
 await tap(1);assert.equal((await state()).map,2);
+await tap(5);await tap(5);await wait(()=>mechState.mode==='Tournament');
+await tap(12);await tap(12);await tap(12);await wait(()=>mechState.row===10);
+await page.screenshot({path:path.join(out,'battle-setup-lineup.png')});
+await tap(13);await tap(1);await wait(()=>mechState.page==='Bracket');
+await tap(0);await wait(()=>mechState.page==='Brief');
 await tap(0);await wait(()=>mechState.page==='Desk');
-console.log('PASS: standard gamepad A / D-pad / Start; half-stick movement; bumpers cycle mode, A/right-stick change focus; 12-character name; safe backup recovery; blur pause; double-corrupt recovery.')}finally{await b.close()}
+console.log('PASS: standard gamepad A / D-pad / Start; half-stick movement; vertical navigation, horizontal editing, bumpers cycle mode; 12-character name; safe backup recovery; blur pause; double-corrupt recovery.')}finally{await b.close()}

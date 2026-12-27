@@ -5,12 +5,16 @@ pub(crate) const LAST_STANDING_COLORS: [u32; 4] = [0x8de3cd, 0xffaa88, 0xd8b4fc,
 
 impl Ui {
     pub(super) fn numbered_mech_label(&self, seed: usize, name: &str) -> String {
-        let mut label = format!("{:02}  {}", seed + 1, name);
-        let font = self.font_for(&format!("{label}…"), 0);
+        self.fit_label(&format!("{:02}  {}", seed + 1, name), 125., 0)
+    }
+
+    fn fit_label(&self, text: &str, width: f32, k: usize) -> String {
+        let mut label = text.to_owned();
+        let font = self.font_for(&format!("{label}…"), k);
         let fits = |text: &str| {
             let c = CString::new(text).unwrap();
             let size = unsafe { r::MeasureTextEx(font, c.as_ptr(), font.baseSize as f32, 0.) };
-            size.x <= 125. * self.s
+            size.x <= width * self.s
         };
         if !fits(&label) {
             while label.pop().is_some() {
@@ -24,82 +28,88 @@ impl Ui {
     }
 
     pub(super) fn competition_setup(&self, g: &Game) {
-        let tutorial = g.mode == MatchMode::Tutorial;
-        let cup = g.mode == MatchMode::Tournament;
-        let last_standing = g.mode == MatchMode::LastStanding;
-        let map = if tutorial { tutorial::MAP } else { g.map };
-        self.band("对战准备", "桌面竞技联赛");
-        self.rect(0, 56, 640, 388, INK);
-        self.blit(self.posters, [0., map as f32 * 110., 704., 110.], [0., 56., 640., 84.], 0xffffff);
-        self.rect(20, 96, 228, 36, DEEP);
-        self.rect(20, 96, 4, 36, 0xc59562);
-        self.txt(32, 100, g.mode.title(), 3, INK);
-
-        let driver = if g.watch { "旁观 · AI 驾驶" } else if cup || last_standing { "玩家驾驶 · 01 号" } else { "玩家驾驶" };
-        for (i, (label, value)) in [("赛制", g.mode.title()), ("场地", arena::NAMES[map]), ("参与方式", driver)]
-            .into_iter().take(g.lineup_row()).enumerate() {
-            let x = 20 + i as i32 * 202;
-            let selected = g.row == i;
-            self.rect(x, 147, 196, 56, if selected { MINT } else { HAZE });
-            if selected { self.rect(x, 147, 3, 56, 0xc59562); }
-            self.txt(x + 11, 149, label, 0, if selected { 0xc3e3d7 } else { DIM });
-            self.txt(x + 11, 174, value, 1, if selected { INK } else { PAPER });
-        }
         let slots = g.active_slots();
         let first = g.lineup_row();
-        for (n, i) in slots.iter().copied().enumerate() {
-            let x = 20 + (n / 4) as i32 * 307;
-            let y = 213 + (n % 4) as i32 * 47;
-            let selected = g.row == n + first;
-            let d = &g.lineup[i];
-            let label = if cup || last_standing {
-                if !g.watch && i == 0 { "01  玩家驾驶".into() } else { format!("{:02}", i + 1) }
-            } else if g.watch && g.mode.configurable_driver() {
-                ["青方甲", "青方乙", "赤方甲", "赤方乙"][i].into()
-            } else {
-                ["玩家驾驶", "僚机", "对手一", "对手二"][i].into()
-            };
-            if selected {
-                self.rect(x, y, 293, 46, MINT);
-                self.rect(x, y, 3, 46, 0xc59562);
-            } else {
-                self.rect(x, y + 45, 293, 1, RULE);
-            }
-            let role = if last_standing { format!("{}   {}", label, g.source_name(i)) }
-                else { format!("{}   {}   {}", label, g.source_name(i), d.cost()) };
-            self.txt(x + 10, y, &role, 0,
-                if selected { 0xc3e3d7 } else { DIM });
-            self.txt(x + 10, y + 21, &d.name, 1, if selected { INK } else { PAPER });
-        }
-        if !cup {
-            let info: &[&str] = match g.mode {
-                MatchMode::Tutorial => &["驾驶教学机", "按屏幕提示练习操作", "两台靶机静止，无限时"],
-                MatchMode::Training => &["两台靶机不会还手", "不限时，无对战结算"],
-                MatchMode::LastStanding => &[
-                    "四台机甲，各自为战",
-                    "击坠即淘汰，最后幸存者获胜",
-                    "180 秒后全员耐久逐步下降",
-                ],
-                _ if g.watch => &["全部机体由 AI 驾驶", "L1 / R1 切换观战机体", "右摇杆转动镜头"],
-                _ => &["每队战力 6,000", "每场限时 180 秒"],
-            };
-            for (n, line) in info.iter().enumerate() {
-                self.txt(336, 222 + n as i32 * 35, line, 1, DIM);
-            }
-            if last_standing && !g.watch {
-                self.txt(336, 327, "S 级：获胜且至少击坠一台", 1, BRASS);
-            }
-        }
+        let end = first + slots.len();
+        let map = if g.mode == MatchMode::Tutorial { tutorial::MAP } else { g.map };
+        let watching = g.mode.configurable_driver() && g.watch;
+        let numbered = matches!(g.mode, MatchMode::LastStanding | MatchMode::Tournament);
+        let driver = if watching { "AI 观战" } else if numbered { "驾驶 01 号" } else { "玩家驾驶" };
         let action = match g.mode {
             MatchMode::Tutorial => "开始教学",
             MatchMode::Training => "开始训练",
-            MatchMode::Tournament => "生成对阵 · 三轮单败",
-            _ if g.watch => "开始观战",
+            MatchMode::Tournament => "生成对阵",
+            _ if watching => "开始观战",
             _ => "出击",
         };
-        self.line(20, 403, 600, action, g.row == first + slots.len(), 33);
-        self.foot(if tutorial { "上下左右 选择    A/右摇杆 切换    L1/R1 赛制    START 开始    B 返回" }
-            else { "上下左右 选择    A/右摇杆 切换    L1/R1 赛制    Y 抽取    START 开始    B 返回" });
+
+        self.band("对战准备", "L1 / R1   切换赛制");
+        self.rect(0, 56, 640, 388, INK);
+        self.txt(18, 67, "出战配置", 2, PAPER);
+        let top = (g.row + 1).saturating_sub(7).min(end.saturating_sub(7));
+        if end > 7 {
+            self.txt(270, 70, &format!("{:02}–{:02} / {:02}", top + 1, top + 7, end), 0, DIM);
+        }
+        for row in top..end.min(top + 7) {
+            let y = 104 + (row - top) as i32 * 40;
+            let selected = row == g.row;
+            let (label, value) = match row {
+                0 => ("赛制".into(), g.mode.title()),
+                1 => ("场地".into(), arena::NAMES[map]),
+                2 if first == 3 => ("驾驶".into(), driver),
+                _ => {
+                    let i = slots[row - first];
+                    let role = if numbered { format!("{:02} 号", i + 1) }
+                        else if watching { ["青方甲", "青方乙", "赤方甲", "赤方乙"][i].into() }
+                        else { ["本机", "僚机", "对手一", "对手二"][i].into() };
+                    (role, g.lineup[i].name.as_str())
+                }
+            };
+            if selected {
+                self.rect(14, y, 359, 38, MINT);
+                self.rect(14, y, 4, 38, 0xc59562);
+                self.txt(112, y + 5, "<", 2, INK);
+                self.txt(351, y + 5, ">", 2, INK);
+            } else { self.rect(20, y + 38, 348, 1, RULE); }
+            self.txt(24, y + 7, &label, 0, if selected { INK } else { DIM });
+            let short = self.fit_label(value, 213., 1);
+            self.txt(132, y + 5, &short, 1, if selected { INK } else { PAPER });
+        }
+
+        self.rect(386, 68, 236, 316, HAZE);
+        self.blit(self.posters, [155., map as f32 * 110., 394., 110.], [386., 68., 236., 66.], 0xffffff);
+        self.rect(386, 134, 236, 36, DEEP);
+        self.txt(398, 139, arena::NAMES[map], 1, INK);
+        let slot = g.row.checked_sub(first).and_then(|n| slots.get(n)).copied();
+        if let Some(i) = slot {
+            self.txt(398, 184, "出战机体", 0, BRASS);
+            for (n, line) in g.lineup[i].name.chars().collect::<Vec<_>>().chunks(9).enumerate() {
+                self.txt(398, 216 + n as i32 * 28, &line.iter().collect::<String>(), 2, PAPER);
+            }
+            self.txt(398, 288, &format!("来源   {}", g.source_name(i)), 0, DIM);
+            self.txt(398, 319, &format!("成本   {}", g.lineup[i].cost()), 0, DIM);
+            self.txt(398, 352, "Y   随机机体", 0, BRASS);
+        } else {
+            self.txt(398, 184, g.mode.title(), 2, PAPER);
+            let rules: &[&str] = match g.mode {
+                MatchMode::Tutorial => &["按提示练习驾驶", "两台静止靶机", "不限时"],
+                MatchMode::Training => &["两台靶机不会还手", "不限时，无对战结算"],
+                MatchMode::Tournament => &["八台机甲参赛", "三轮单败淘汰", "驾驶夺冠可获 S 级"],
+                MatchMode::LastStanding => &["四机各自为战", "最后幸存者获胜", "180 秒后持续损失耐久", "S 级：获胜且有击坠"],
+                _ if watching => &["全部机体由 AI 驾驶", "L1 / R1 切换机体", "右摇杆转动镜头"],
+                _ => &["每队战力 6,000", "每场限时 180 秒"],
+            };
+            for (n, line) in rules.iter().enumerate() {
+                self.txt(398, 227 + n as i32 * 32, line, 0, DIM);
+            }
+        }
+        let selected = g.row == end;
+        self.rect(14, 396, 608, 39, if selected { MINT } else { DEEP });
+        if selected { self.rect(14, 396, 4, 39, 0xc59562); }
+        self.txt(27, 401, action, 2, INK);
+        self.txt(478, 403, if selected { "A   确认开始" } else { "START   开始" }, 0, INK);
+        self.foot(if selected { "上下  选择       A  确认       B  返回" }
+            else { "上下  选择       左右  调整       B  返回" });
     }
 
     pub(super) fn last_standing_results(&self, g: &Game, b: &Battle) {

@@ -967,8 +967,7 @@ impl Game {
                 let slots = self.active_slots();
                 let first = self.lineup_row();
                 let end = first + slots.len();
-                // Every direction moves the selection.
-                self.row = mv(self.row, v + h, end + 1);
+                self.row = mv(self.row, v, end + 1);
                 if k.b {
                     self.go(Page::Desk)
                 } else if k.start || (k.a && self.row == end) {
@@ -987,7 +986,8 @@ impl Game {
                     let first = self.lineup_row();
                     let end = first + slots.len();
                     let rs_step = i32::from(k.rs_right) - i32::from(k.rs_left);
-                    let step = if rs_step != 0 { rs_step } else if k.a { 1 } else { 0 };
+                    let step = if v != 0 || mode_step != 0 { 0 } else if h != 0 { h }
+                        else if rs_step != 0 { rs_step } else if k.a { 1 } else { 0 };
                     if step != 0 || k.y {
                         if self.row == 0 && !k.y {
                             self.mode = MatchMode::ALL[mv(self.mode as usize, step, MatchMode::ALL.len())]
@@ -1497,32 +1497,23 @@ mod name_tests {
     }
 
     #[test]
-    fn brief_directions_move_selection_bumpers_change_mode_and_a_or_stick_change_focus() {
+    fn brief_vertical_navigation_and_horizontal_editing() {
         let mut g = Game::new(Garage::default(), 17);
         g.mode = MatchMode::Duel;
         g.go(Page::Brief);
         let first = g.lineup_row(); // 3
         let count = first + g.active_slots().len() + 1; // 3 + 2 + 1 = 6
 
-        // Every direction moves the selection: left/up step back, right/down
-        // step forward, wrapping around the full list.
         g.input(Key { right: true, ..Key::default() });
-        assert_eq!(g.row, 1);
-        g.input(Key { down: true, ..Key::default() });
-        assert_eq!(g.row, 2);
+        assert_eq!((g.row, g.mode), (0, MatchMode::Duo));
         g.input(Key { left: true, ..Key::default() });
-        assert_eq!(g.row, 1);
+        assert_eq!((g.row, g.mode), (0, MatchMode::Duel));
         g.input(Key { up: true, ..Key::default() });
-        assert_eq!(g.row, 0);
-        g.input(Key { left: true, ..Key::default() });
         assert_eq!(g.row, count - 1);
-        g.input(Key { right: true, ..Key::default() });
+        g.input(Key { down: true, ..Key::default() });
         assert_eq!(g.row, 0);
-
-        // Direction keys never change values while moving focus.
-        assert_eq!(g.mode, MatchMode::Duel);
-        assert_eq!(g.map, 0);
-        assert!(!g.watch);
+        g.input(Key { down: true, right: true, ..Key::default() });
+        assert_eq!((g.row, g.map), (1, 0));
 
         // L1/R1 always cycle the match mode even when focus is on another row.
         g.row = 1;
@@ -1579,7 +1570,7 @@ mod name_tests {
         assert_eq!(g.mode, MatchMode::Duo); // Duel -> Duo
 
         // A on a slot cycles its source; bumpers still cycle mode, and
-        // direction keys only move the cursor.
+        // horizontal input edits the same slot.
         g.row = first + 1;
         let slot = g.active_slots()[g.row - first];
         let source = g.sources[slot];
@@ -1591,7 +1582,8 @@ mod name_tests {
         assert_eq!(g.mode, MatchMode::Tournament);
         assert_eq!(g.sources[slot], cycled);
         g.input(Key { right: true, ..Key::default() });
-        assert_eq!(g.row, first + 2);
+        assert_eq!(g.row, first + 1);
+        assert_ne!(g.sources[slot], cycled);
     }
 
     #[test]
