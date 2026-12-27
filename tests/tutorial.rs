@@ -35,7 +35,7 @@ fn tutorial_runs_in_order_without_moving_targets_or_writing_progress() {
         MatchMode::Tutorial,
     ] {
         g.input(Key {
-            right: true,
+            r: true,
             ..Key::default()
         });
         assert_eq!(g.mode, mode);

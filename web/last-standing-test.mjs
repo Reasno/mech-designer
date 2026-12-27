@@ -30,7 +30,7 @@ try {
         await at('Desk');
         await tap('KeyO');
         await at('Brief');
-        for (let i = 0; i < 3; i++) await tap('ArrowRight');
+        for (let i = 0; i < 3; i++) await tap('KeyE');
         assert.equal((await state()).mode, 'LastStanding');
     };
     const start = async watch => {
@@ -54,7 +54,7 @@ try {
     await setup();
     await tap('ArrowDown');
     await tap('ArrowDown');
-    await tap('ArrowRight');
+    await tap('KeyE');
     await start(true);
     await tap('KeyE');
     assert.equal((await state()).focus, 1);

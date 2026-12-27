@@ -64,7 +64,7 @@ try{
     await tap('KeyP');await wait(()=>mechState.page==='Parts');
  }
  await tap('Enter');await wait(()=>mechState.page==='Desk' && mechState.skill===5);
- await tap('KeyO');await wait(()=>mechState.page==='Brief');await tap('ArrowRight');await tap('ArrowDown');await tap('ArrowRight');await tap('KeyP');await wait(()=>mechState.page==='Fight' && mechState.duo && mechState.map===1);
+ await tap('KeyO');await wait(()=>mechState.page==='Brief');await tap('KeyE');await tap('ArrowDown');await tap('KeyE');await tap('KeyP');await wait(()=>mechState.page==='Fight' && mechState.duo && mechState.map===1);
  await page.keyboard.down('ArrowUp');await page.waitForTimeout(580);await page.keyboard.up('ArrowUp');
  await wait(()=>mechState.ready);await page.evaluate(()=>{window.recorded=[];window.snapDuel=true});
  await tap('KeyC');await wait(()=>mechState.cooldown>0);await wait(()=>mechState.cast?.id===5 && mechState.cast.fired);

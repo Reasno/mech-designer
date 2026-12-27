@@ -29,6 +29,7 @@ struct App {
     preview_accum: f32,
     last_jump: f32,
     prior_axis: (i8, i8),
+    prior_r_axis: (i8, i8),
     sounds: Vec<r::Sound>,
     music: Option<r::Music>,
     battle_music: Option<r::Music>,
@@ -83,6 +84,19 @@ impl App {
                 0
             },
         );
+        let (rx, ry) = f.mapped.sticks[1];
+        let r_axis = (
+            if rx.abs() > 0.58 {
+                rx.signum() as i8
+            } else {
+                0
+            },
+            if ry.abs() > 0.58 {
+                ry.signum() as i8
+            } else {
+                0
+            },
+        );
         let k = Key {
             up: edge(B::Up) || (axis.1 < 0 && axis.1 != self.prior_axis.1),
             down: edge(B::Down) || (axis.1 > 0 && axis.1 != self.prior_axis.1),
@@ -98,6 +112,8 @@ impl App {
             l: edge(B::L1),
             r2: edge(B::R2),
             l2: edge(B::L2),
+            rs_left: r_axis.0 < 0 && r_axis.0 != self.prior_r_axis.0,
+            rs_right: r_axis.0 > 0 && r_axis.0 != self.prior_r_axis.0,
         };
         let mut c = Cmd {
             x: if sx.abs() > 0.01 {
@@ -218,6 +234,7 @@ impl App {
             self.technique_preview = None;
         }
         self.prior_axis = axis;
+        self.prior_r_axis = r_axis;
         self.previous = f.mapped.bits();
         if self.g.dirty && self.bench.is_none() {
             match platform::save(&self.g.garage) {
@@ -662,6 +679,7 @@ fn main() {
         input: Input::default(),
         previous: 0,
         prior_axis: (0, 0),
+        prior_r_axis: (0, 0),
         accum: 0.,
         clock: 0.,
         bench_turn: 0.,

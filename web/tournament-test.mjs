@@ -33,11 +33,11 @@ try {
         await tap('KeyO');
         await at('Brief');
         const steps = ['Duel', 'Duo', 'Tournament'].indexOf(mode);
-        await tap('ArrowRight', steps);
+        await tap('KeyE', steps);
         assert.equal((await state()).mode, mode);
         if (watch) {
             await tap('ArrowDown', 2);
-            await tap('ArrowRight');
+            await tap('KeyE');
         }
         assert.equal((await state()).watch, watch);
     };

@@ -187,6 +187,8 @@ pub struct Key {
     pub r2: bool,
     pub start: bool,
     pub select: bool,
+    pub rs_left: bool,
+    pub rs_right: bool,
 }
 pub struct Game {
     pub page: Page,
@@ -965,32 +967,38 @@ impl Game {
                 let slots = self.active_slots();
                 let first = self.lineup_row();
                 let end = first + slots.len();
-                self.row = mv(self.row, v, end + 1);
+                // Every direction moves the selection; L1/R1 or the right
+                // stick's horizontal axis changes the highlighted option.
+                self.row = mv(self.row, v + h, end + 1);
                 if k.b {
                     self.go(Page::Desk)
                 } else if k.start || (k.a && self.row == end) {
                     self.start()
-                } else if h != 0 || k.a || k.y {
-                    let step = if h == 0 { 1 } else { h };
-                    if self.row == 0 && !k.y {
-                        self.mode = MatchMode::ALL[mv(self.mode as usize, step, MatchMode::ALL.len())]
-                    } else if self.row == 1 && first > 1 && !k.y {
-                        self.map = mv(self.map, step, 3)
-                    } else if self.row == 2 && self.mode.configurable_driver() && !k.y {
-                        self.watch = !self.watch;
-                    } else if (first..end).contains(&self.row) {
-                        let i = slots[self.row - first];
-                        let next = if k.y {
-                            LineupSource::Random
-                        } else {
-                            let options: Vec<_> = std::iter::once(LineupSource::Bench)
-                                .chain(self.garage.entries.iter().map(|e| LineupSource::Hangar(e.id)))
-                                .chain(std::iter::once(LineupSource::Random))
-                                .collect();
-                            let current = options.iter().position(|s| *s == self.sources[i]).unwrap_or(0);
-                            options[mv(current, step, options.len())]
-                        };
-                        self.pick(i, next)
+                } else {
+                    let bump = i32::from(k.r) - i32::from(k.l)
+                        + i32::from(k.rs_right) - i32::from(k.rs_left);
+                    let step = if bump != 0 { bump } else if k.a { 1 } else { 0 };
+                    if step != 0 || k.y {
+                        if self.row == 0 && !k.y {
+                            self.mode = MatchMode::ALL[mv(self.mode as usize, step, MatchMode::ALL.len())]
+                        } else if self.row == 1 && first > 1 && !k.y {
+                            self.map = mv(self.map, step, 3)
+                        } else if self.row == 2 && self.mode.configurable_driver() && !k.y {
+                            self.watch = !self.watch;
+                        } else if (first..end).contains(&self.row) {
+                            let i = slots[self.row - first];
+                            let next = if k.y {
+                                LineupSource::Random
+                            } else {
+                                let options: Vec<_> = std::iter::once(LineupSource::Bench)
+                                    .chain(self.garage.entries.iter().map(|e| LineupSource::Hangar(e.id)))
+                                    .chain(std::iter::once(LineupSource::Random))
+                                    .collect();
+                                let current = options.iter().position(|s| *s == self.sources[i]).unwrap_or(0);
+                                options[mv(current, step, options.len())]
+                            };
+                            self.pick(i, next)
+                        }
                     }
                 }
             }
@@ -1455,7 +1463,7 @@ mod name_tests {
         g.go(Page::Brief);
         assert_eq!((g.source_name(0), g.source_name(2)), ("工作台", "随机"));
 
-        let right = Key { right: true, ..Key::default() };
+        let right = Key { r: true, ..Key::default() };
         g.row = g.lineup_row() + 1;
         g.input(right);
         assert_eq!(g.lineup[2].name, BENCH_BATTLE_NAME);
@@ -1476,6 +1484,71 @@ mod name_tests {
         g.go(Page::Brief);
         assert_eq!(g.source_name(2), "随机");
         assert!(g.lineup[2].valid());
+    }
+
+    #[test]
+    fn brief_directions_move_selection_and_bumpers_or_right_stick_change_values() {
+        let mut g = Game::new(Garage::default(), 17);
+        g.mode = MatchMode::Duel;
+        g.go(Page::Brief);
+        let first = g.lineup_row(); // 3
+        let count = first + g.active_slots().len() + 1; // 3 + 2 + 1 = 6
+
+        // Every direction moves the selection: left/up step back, right/down
+        // step forward, wrapping around the full list.
+        g.input(Key { right: true, ..Key::default() });
+        assert_eq!(g.row, 1);
+        g.input(Key { down: true, ..Key::default() });
+        assert_eq!(g.row, 2);
+        g.input(Key { left: true, ..Key::default() });
+        assert_eq!(g.row, 1);
+        g.input(Key { up: true, ..Key::default() });
+        assert_eq!(g.row, 0);
+        g.input(Key { left: true, ..Key::default() });
+        assert_eq!(g.row, count - 1);
+        g.input(Key { right: true, ..Key::default() });
+        assert_eq!(g.row, 0);
+
+        // Left/right no longer change values while moving focus.
+        assert_eq!(g.mode, MatchMode::Duel);
+        assert_eq!(g.map, 0);
+        assert!(!g.watch);
+
+        // R1 and the right stick step the highlighted option forward.
+        g.input(Key { r: true, ..Key::default() });
+        assert_eq!(g.mode, MatchMode::Duo);
+        g.input(Key { rs_right: true, ..Key::default() });
+        assert_eq!(g.mode, MatchMode::Tournament);
+        // L1 and the right stick step back.
+        g.input(Key { l: true, ..Key::default() });
+        assert_eq!(g.mode, MatchMode::Duo);
+        g.input(Key { rs_left: true, ..Key::default() });
+        assert_eq!(g.mode, MatchMode::Duel);
+
+        // The map row changes with the bumpers as well.
+        g.row = 1;
+        g.input(Key { r: true, ..Key::default() });
+        assert_eq!(g.map, 1);
+        g.input(Key { rs_right: true, ..Key::default() });
+        assert_eq!(g.map, 2);
+        g.input(Key { l: true, ..Key::default() });
+        assert_eq!(g.map, 1);
+
+        // The driver toggle flips once per bumper/stick press.
+        g.row = 2;
+        g.input(Key { r: true, ..Key::default() });
+        assert!(g.watch);
+        g.input(Key { rs_left: true, ..Key::default() });
+        assert!(!g.watch);
+
+        // A on a slot still cycles its source; direction keys only move.
+        g.row = first + 1;
+        let source = g.sources[2];
+        g.input(Key { a: true, ..Key::default() });
+        assert_ne!(g.sources[2], source);
+        assert_eq!(g.row, first + 1);
+        g.input(Key { right: true, ..Key::default() });
+        assert_eq!(g.row, first + 2);
     }
 
     #[test]

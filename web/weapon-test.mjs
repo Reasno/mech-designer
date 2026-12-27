@@ -19,7 +19,7 @@ try{
     await fs.writeFile(path.join(dir,'frames.json'),JSON.stringify(info));return info;
  };
  const setup=async map=>{await page.goto(url+'?playtest=1');await at('Desk');
-    await tap('KeyO');await at('Brief');await tap('ArrowDown');for(let j=0;j<map;j++)await tap('ArrowRight');
+    await tap('KeyO');await at('Brief');await tap('ArrowDown');for(let j=0;j<map;j++)await tap('KeyE');
     await page.screenshot({path:path.join(out,'brief-'+map+'.png')});await tap('KeyJ');await at('Desk');
     await page.screenshot({path:path.join(out,'bench.png')});for(let j=0;j<3;j++)await tap('ArrowDown');await tap('Enter');await at('Parts');
  };
@@ -65,7 +65,7 @@ try{
     await tap('KeyP');await at('Parts');
  }
  await page.goto(url+'?playtest=1');await at('Desk');await tap('KeyO');await at('Brief');
- await tap('ArrowRight');await tap('ArrowDown');await tap('ArrowRight');await tap('KeyP');await at('Fight');
+ await tap('KeyE');await tap('ArrowDown');await tap('KeyE');await tap('KeyP');await at('Fight');
  await page.keyboard.down('ArrowUp');await page.keyboard.down('Space');await ticks(36);await begin();
  await page.keyboard.down('KeyJ');await ticks(24);await page.keyboard.up('KeyJ');await ticks(10);await page.keyboard.down('KeyE');
  await ticks(18);await page.keyboard.up('KeyE');await page.keyboard.up('ArrowUp');await page.keyboard.down('ArrowRight');
