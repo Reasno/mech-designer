@@ -282,6 +282,8 @@ impl Battle {
                         wait: 0.,
                         age: 0.,
                         bounce: 0,
+                        cluster_carrier:false,
+                        cluster_hits:0,
                         kind: 6,
                         alt: true,
                         home: arena::clear(self.map, p, q),
@@ -312,7 +314,7 @@ impl Battle {
                     b.hot = false;
                     b.fuel = (b.fuel + power).min(b.d.p(2).n("tank"));
                 } else {
-                    b.overdrive = 4.;
+                    b.overdrive = 4.5;
                 }
             }
         }
@@ -322,9 +324,9 @@ impl Battle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parts::DB;
+    use crate::test_designs::combat_builds;
     fn placed(k: u8, duo: bool) -> Battle {
-        let mut d = DB.presets[0].clone();
+        let mut d = crate::parts::Design::default();
         d.parts[4] = k;
         let mut b = Battle::new(0, vec![d; if duo { 4 } else { 2 }], 81);
         for (i, bot) in b.bots.iter_mut().enumerate() {
@@ -351,7 +353,7 @@ mod tests {
     }
     #[test]
     fn six_commands_keep_the_approved_shell() {
-        for d in &DB.presets {
+        for d in &combat_builds() {
             let v = d.visual_parts();
             assert_eq!(v, d.parts);
             for k in 0..6 {
@@ -374,20 +376,33 @@ mod tests {
                 0 | 2 | 3 => assert!(b.bots[2].hp < hp),
                 1 => {
                     assert_eq!(b.shots.len(), 3);
-                    assert!(b.shots.iter().all(|s| s.kind == 6 && s.damage == 38.));
+                    assert!(b.shots.iter().all(|s| s.kind == 6 && s.damage == 46.));
                     assert_eq!(b.bots[0].aim_gen, 1);
                 }
                 4 => {
-                    assert_eq!(b.bots[0].shield, 155.);
+                    assert_eq!(b.bots[0].shield, 185.);
                     assert_eq!(b.bots[1].shielding, Some(0));
                     assert_eq!(b.bots[2].shield, 0.);
+                    let ally_hp = b.bots[1].hp;
+                    assert!(!b.hit(2, 1, 170., 100));
+                    assert_eq!(b.bots[1].hp, ally_hp);
+                    assert_eq!(b.bots[1].shield, 15.);
                 }
                 _ => {
-                    assert_eq!(b.bots[0].fuel, 45.);
-                    assert_eq!(b.bots[0].overdrive, 4.);
+                    assert_eq!(b.bots[0].fuel, 55.);
+                    b.drill = true;
+                    for _ in 0..255 {
+                        b.advance(Some(Cmd::default()));
+                    }
                     b.bots[0].cd[0] = 2.;
                     b.advance(Some(Cmd::default()));
                     assert!((b.bots[0].cd[0] - (2. - DT * 1.8)).abs() < 0.001);
+                    for _ in 0..16 {
+                        b.advance(Some(Cmd::default()));
+                    }
+                    b.bots[0].cd[0] = 2.;
+                    b.advance(Some(Cmd::default()));
+                    assert!((b.bots[0].cd[0] - (2. - DT)).abs() < 0.001);
                 }
             }
             let after = (b.bots[2].hp, b.shots.len());
@@ -447,11 +462,11 @@ mod tests {
                 1 => assert_eq!(b.shots.len(), 1),
                 2 | 3 => assert!(b.bots[2].hp < hp),
                 4 => {
-                    assert_eq!(b.bots[0].shield, 77.5);
+                    assert_eq!(b.bots[0].shield, 92.5);
                     assert_eq!(b.bots[1].shield, 0.);
                 }
                 _ => {
-                    assert_eq!(b.bots[0].fuel, 45.);
+                    assert_eq!(b.bots[0].fuel, 55.);
                     assert_eq!(b.bots[0].overdrive, 0.);
                 }
             }

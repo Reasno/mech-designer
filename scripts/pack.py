@@ -2,6 +2,7 @@
 from pathlib import Path,PurePosixPath
 import hashlib,json,os,re,shutil,stat,struct,sys,tempfile,tomllib,zipfile,subprocess,unicodedata
 R=Path(__file__).resolve().parents[1];cache=Path(os.getenv('MECH_CACHE','/tmp/mech-designer-build'));dist=R/'dist';spec=tomllib.loads((R/'gizlet.toml').read_text());asset=spec['assets'][0]
+dist=Path(os.getenv('MECH_DIST',dist))
 if requested:=os.getenv('MECH_BUILD_VERSION'):
     if requested!=spec['version'] and not re.fullmatch(re.escape(spec['version'])+r'-dev\.[1-9][0-9]*',requested):
         raise ValueError('Build version must match the project version or its development channel')

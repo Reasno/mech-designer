@@ -185,7 +185,12 @@ impl Brush {
                             TAU, 16, [col, IV, BR][j], flash);
                     }
                 }
-                _ => {} // Each launched bird carries its own trail.
+                1 if at==c.born+c.delay => {
+                    for side in [-1.,1.] {
+                        self.arc(p,0.55+u*0.65,0.045,yaw+side*1.35+u,0.85,9,IV,flash);
+                    }
+                }
+                _ => {}
             }
         }
         if c.interrupted {
@@ -312,6 +317,12 @@ impl Brush {
             3 => {
                 let q = c.end;
                 let a = yaw + PI * 0.25;
+                if c.beats==0 {
+                    for side in [-1.,1.] {
+                        let foot=polar(q,1.95,a+side*PI*0.5,0.);
+                        self.ribbon(foot,add(foot,[0.,1.8,0.]),0.018,0.009,col,0.55*o);
+                    }
+                }
                 self.arc(q, 2., 0.07, a, TAU, 36, col, o);
                 self.arc(
                     add(q, [0., 0.013, 0.]),
@@ -350,6 +361,7 @@ impl Brush {
                 }
             }
             4 => {
+                if !c.complete() {self.arc(base,c.radius,0.035,yaw,TAU,36,col,0.72);}
                 if c.complete() {
                     for (i, ally) in b.bots.iter().enumerate() {
                         if i != c.owner && ally.shielding == Some(c.owner) {
@@ -477,6 +489,13 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
         );
     }
     for s in b.shots {
+        if s.kind==4 && s.alt && (0.52..0.95).contains(&s.age) {
+            let to=b.bots[s.owner].pos();
+            for j in 0..5 {
+                let t=j as f32*0.18;
+                pen.ribbon(mix(s.p,to,t),mix(s.p,to,t+0.08),0.012,0.008,IV,0.48);
+            }
+        }
         pen.projectile(s, alpha, b.tick, b.bots[s.owner].team);
     }
     for e in b.traces {
@@ -496,12 +515,31 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
             pen.ribbon(a, h, w * 0.28, w * 0.35, IV, (1. - t) * 0.93);
         }
     }
+    let tick=b.tick;
     for b in b.bots {
         if !b.alive() {
             continue;
         }
         let p = b.pos();
         let c = team(b.team);
+        if b.act==Action::ShieldBash {
+            let age=b.shield_age(tick) as f32+alpha;
+            let t=(age / mech_designer::sim::SHIELD_CONTACT as f32).min(1.);
+            let fade=(1.-(age-mech_designer::sim::SHIELD_CONTACT as f32).max(0.)/8.).max(0.);
+            if fade>0. {
+                for side in [-1.,1.] {
+                    let root=polar(p,0.32,b.yaw+side*1.57,-0.1);
+                    pen.arc(root,0.33+0.58*t,0.045,b.yaw-0.48,0.96,10,IV,fade);
+                }
+            }
+        }
+        if b.survey_lock() {
+            let q=b.pos();
+            pen.arc(add(q,[0.,0.49,0.]),0.23,0.035,b.yaw,PI*1.7,12,IV,0.9);
+        }
+        if b.anchored() {
+            pen.arc(add(p,[0.,-0.58,0.]),0.54,0.06,b.yaw,TAU,14,BR,0.85);
+        }
         if b.act == Action::Melee {
             pen.cut(b);
         }
@@ -512,7 +550,7 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
             for k in 0..3 {
                 pen.arc(
                     add(p, [0., -0.18 + 0.18 * k as f32, 0.]),
-                    0.54,
+                    if b.guard && b.d.parts[0]==4 {1.08} else {0.54},
                     0.035,
                     b.yaw - 0.95,
                     if b.shield > 0. { TAU } else { 1.9 },

@@ -2,11 +2,12 @@ use mech_designer::{
     arena,
     flow::{Game, Key, MatchMode, Page},
     garage::Garage,
-    parts::{DB, Design, LIVERIES, Rng},
+    parts::{Design, LIVERIES, Rng},
     sim::{Action, Battle, Cmd, MAX_TICKS, Outcome, restore, score},
 };
+mod support;
 fn battle(duo: bool) -> Battle {
-    let p = &DB.presets;
+    let p = support::combat_builds();
     Battle::new(
         0,
         if duo {
@@ -30,10 +31,6 @@ fn catalog_is_bijective_and_assets_compose() {
         assert!(d.p(0).n("hp") > 0. && d.p(2).n("tank") > 0. && d.p(3).n("cooldown") > 0.)
     }
     assert_eq!((lo, hi), (1500, 3000));
-    assert_eq!(
-        DB.presets.iter().map(Design::cost).collect::<Vec<_>>(),
-        [1850, 2050, 2650]
-    );
     // Worst-case five-slot assembly budget: near-detail mix tops out at
     // 10,608 triangles (design target is ~8,000 per reference mech); LODs
     // keep the documented 1,500 / 700 mixed-build budgets.
@@ -73,7 +70,7 @@ fn random_uses_whole_catalog() {
 #[test]
 fn garage_transactions_and_legacy_saves() {
     let mut g = Garage::default();
-    let d = DB.presets[0].clone();
+    let d = Design::default();
     let a = g.store(d.clone(), None).unwrap();
     let b = g.store(d.clone(), None).unwrap();
     assert_ne!(a, b);

@@ -30,7 +30,8 @@ fn tutorial_runs_in_order_without_moving_targets_or_writing_progress() {
     assert_eq!(g.page, Page::Brief);
     for mode in [
         MatchMode::Duo,
-        MatchMode::Spectate,
+        MatchMode::Tournament,
+        MatchMode::LastStanding,
         MatchMode::Tutorial,
     ] {
         g.input(Key {

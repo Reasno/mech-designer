@@ -1,4 +1,6 @@
 use crate::model::color;
+mod competition;
+pub(crate) use competition::LAST_STANDING_COLORS;
 mod instruments;
 mod workbench;
 use mech_designer::{
@@ -246,7 +248,8 @@ impl Ui {
         }
         self.rect(432, 213, 10, 19, panel);
         self.centered(437, 270, "未解锁", 4, gold);
-        self.centered(437, 318, "对战取得 S 级可随机解锁", 1, 0xc3d0bd);
+        self.centered(437, 310, "选择「玩家驾驶」参加 1v1 或 2v2", 1, 0xc3d0bd);
+        self.centered(437, 335, "取得 S 级可随机解锁", 1, 0xc3d0bd);
     }
     pub fn draw(&self, g: &Game, now: f32) {
         let d = g.preview();
@@ -358,15 +361,20 @@ impl Ui {
                         2,
                         MINT,
                     );
-                    for (row, label) in [
+                    let rows = [
                         format!("{} / {}", d.p(0).name, d.p(1).name),
                         format!("{} / {}", d.p(2).name, d.p(3).name),
                         d.p(4).name.clone(),
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        self.txt(268, 341 + row as i32 * 30, label, 0, PAPER)
+                        format!("涂装  {}", LIVERIES[d.livery as usize].name),
+                    ];
+                    for (row, label) in rows.iter().enumerate() {
+                        self.txt(
+                            268,
+                            333 + row as i32 * 25,
+                            label,
+                            0,
+                            if row == 3 { MINT } else { PAPER },
+                        );
                     }
                 }
                 self.foot(if g.message.is_empty() {
@@ -471,104 +479,32 @@ impl Ui {
                 );
                 self.txt(59, 251, "A 确认   B 返回", 1, BRASS)
             }
-            Page::Brief => {
-                self.band("对战准备", "桌面竞技联赛");
-                self.rect(0, 56, 640, 388, INK);
-                let tutorial = g.mode == MatchMode::Tutorial;
-                let practice = g.mode == MatchMode::Training;
-                let spectator = g.mode == MatchMode::Spectate;
-                let map = if tutorial { tutorial::MAP } else { g.map };
-                self.blit(self.posters,[0.,map as f32*110.,704.,110.],[0.,56.,640.,86.],0xffffff);
-                self.rect(13,99,198,35,DEEP);
-                self.rect(13,99,4,35,0xd1a274);
-                self.txt(22,103,&format!("0{}  {}",map+1,arena::NAMES[map]),2,INK);
-                let slots = g.active_slots();
-                self.line(
-                    22,
-                    147,
-                    596,
-                    match g.mode {
-                        MatchMode::Tutorial => "赛制       教学模式",
-                        MatchMode::Training => "赛制       训练模式",
-                        MatchMode::Duel => "赛制       1v1  单机对决",
-                        MatchMode::Duo => "赛制       2v2  双机协作",
-                        MatchMode::Spectate => "赛制       旁观模式  AI 2v2",
-                    },
-                    g.row == 0,
-                );
-                if tutorial {
-                    self.line(22, 182, 596, "开始教学", g.row == 1);
-                    self.txt(25, 239, &format!("驾驶{}，跟着提示逐项练习。", DB.presets[0].name), 2, PAPER);
-                    self.txt(25, 274, "两台靶机保持静止，无限时。", 1, DIM);
-                    self.foot("左右 切换赛制   START 开始教学   B 返回");
-                    return;
-                }
-                self.line(
-                    22,
-                    182,
-                    596,
-                    &format!("场地       {}", arena::NAMES[g.map]),
-                    g.row == 1,
-                );
-                for (n, &i) in slots.iter().enumerate() {
-                    let who = if spectator {
-                        ["青方甲", "青方乙", "赤方甲", "赤方乙"][i]
-                    } else {
-                        ["亲驾", "僚机", "对手一", "对手二"][i]
-                    };
-                    let d = &g.lineup[i];
-                    self.line(
-                        22,
-                        218 + n as i32 * 35,
-                        596,
-                        &format!(
-                            "{}   {}   {}    {}",
-                            who,
-                            g.source_name(i),
-                            d.name,
-                            d.cost()
-                        ),
-                        g.row == n + 2,
-                    )
-                }
-                self.line(
-                    22,
-                    362,
-                    596,
-                    if practice {
-                        "开始训练"
-                    } else if spectator {
-                        "开始观战"
-                    } else {
-                        "出击"
-                    },
-                    g.row == 2 + slots.len(),
-                );
-                if practice {
-                    self.txt(25, 398, "两台对手静止不动，不会还手或被击坠，无限时。", 1, BRASS);
-                    self.foot("左右 切换   Y 抽取机体   START 开始训练   B 返回")
-                } else if spectator {
-                    self.txt(25, 398, "四台机体由 AI 驾驶；L1 / R1 切换机体，右摇杆转动镜头。", 1, BRASS);
-                    self.foot("左右 切换   Y 抽取机体   START 开始观战   B 返回")
-                } else {
-                    self.txt(25, 398, "队伍战力 6,000   限时 180 秒", 1, BRASS);
-                    self.foot("左右 切换   Y 抽取机体   START 出击   B 返回")
-                }
-            }
+            Page::Brief => self.competition_setup(g),
+            Page::Bracket => self.competition_bracket(g),
             Page::Finish => {
                 use mech_designer::{flow::replay::Angle, sim::Outcome};
                 let shot = g.finish.as_ref().unwrap();
                 let b = g.battle.as_ref().unwrap();
                 let subject = &b.bots[shot.hero];
                 let replay = shot.replay_at(0.);
+                let cup_result = g.tournament.as_ref().and_then(|cup| {
+                    cup.results.iter().flatten().last().map(|result| (cup, result))
+                });
                 let (title, hue) = if replay.is_some() {
                     ("终结一击", 0xffcb90)
+                } else if let Some((cup, result)) = cup_result {
+                    (if result.tiebreak { "平局判定" } else if cup.champion().is_some() { "夺冠" } else { "晋级" }, 0xffcb90)
+                } else if b.last_standing {
+                    match b.outcome.unwrap() {
+                        Outcome::Winner(id) => ("最后幸存", LAST_STANDING_COLORS[id]),
+                        Outcome::Draw => ("无人幸存", 0xffcb90),
+                    }
                 } else {
                     match b.outcome.unwrap() {
                         Outcome::Draw => ("平局", 0xffcb90),
-                        Outcome::Winner(0) if g.mode != mech_designer::flow::MatchMode::Spectate =>
+                        Outcome::Winner(0) if !g.watching() =>
                             ("我方胜利", 0x77e4ca),
-                        Outcome::Winner(1) if g.mode != mech_designer::flow::MatchMode::Spectate =>
+                        Outcome::Winner(1) if !g.watching() =>
                             ("对方胜利", 0xffa389),
                         Outcome::Winner(0) => ("青队胜利", 0x77e4ca),
                         Outcome::Winner(_) => ("赤队胜利", 0xffa389),
@@ -585,13 +521,14 @@ impl Ui {
                     self.txt(497, 10, angle, 1, 0xffdfac);
                 } else if shot.ticks == shot.duration() {
                     self.rect(191, 5, 258, 31, 0xffdfac);
-                    self.centered(320, 9, "按 START 查看结算", 3, 0x172e32);
+                    self.centered(320, 9, if cup_result.is_some() { "按 START 查看对阵" } else { "按 START 查看结算" }, 3, 0x172e32);
                 }
                 self.rect(0, 422, 640, 58, DEEP);
                 self.rect(19, 438, 3, 25, hue);
                 self.txt(29, 433, title, 3, hue);
-                if replay.is_none() {
-                    self.txt(144, 436, &subject.d.name, 2, 0xf6e7ca);
+                if replay.is_none() && !(b.last_standing && b.outcome == Some(Outcome::Draw)) {
+                    let name = cup_result.map_or(&subject.d.name, |(cup, res)| &cup.entrants[res.winner].name);
+                    self.txt(144, 436, name, 2, 0xf6e7ca);
                 }
                 self.rect(0, 477, 640 * shot.ticks as i32 / shot.duration() as i32, 3, hue);
             }
@@ -608,7 +545,9 @@ impl Ui {
                     self.centered(320, 135, "暂停", 4, PAPER);
                     let options = if g.tutorial.is_some() {
                         ["继续教学", "返回对战准备", "保存并退出"]
-                    } else if g.mode == MatchMode::Spectate {
+                    } else if g.tournament.is_some() {
+                        ["继续本场", "返回锦标赛对阵", "保存并退出"]
+                    } else if g.watching() {
                         ["继续观战", "调整阵容", "保存并退出"]
                     } else {
                         ["继续对战", "返回工作台", "保存并退出"]
@@ -634,6 +573,10 @@ impl Ui {
             }
             Page::Results => {
                 let b = g.battle.as_ref().unwrap();
+                if b.last_standing {
+                    self.last_standing_results(g, b);
+                    return;
+                }
                 let m = &b.bots[0];
                 let end = b.outcome.unwrap();
                 let grade = score(
@@ -644,7 +587,7 @@ impl Ui {
                     m.spent,
                     b.bots.len() == 4,
                 );
-                let spectator = g.mode == MatchMode::Spectate;
+                let spectator = g.watching();
                 self.band(
                     if spectator { "观战结算" } else { "本场鉴定" },
                     "桌面竞技联赛",
@@ -671,7 +614,7 @@ impl Ui {
                         _ => 0x8de3cd,
                     };
                     self.centered(129, 84, verdict, 4, verdict_col);
-                    self.txt(88, 126, "AI 2v2 观战结束", 0, 0xc7d5c3);
+                    self.centered(129, 126, if b.bots.len() == 4 { "AI 2v2 观战结束" } else { "AI 1v1 观战结束" }, 0, INK);
                     for (i, (label, value)) in [
                         ("青方击坠", jade_kills.to_string()),
                         ("赤方击坠", peach_kills.to_string()),
@@ -734,7 +677,7 @@ impl Ui {
                         1,
                         DIM,
                     );
-                    self.txt(280, 404, "四台机体全程由 AI 驾驶", 0, DIM);
+                    self.txt(280, 404, "双方全程由 AI 驾驶", 0, DIM);
                 } else if let Some(id) = g.reward {
                     let l = &LIVERIES[id as usize];
                     self.swatch(id as usize, 273, 329, 98, 98);
@@ -761,12 +704,7 @@ impl Ui {
                         DIM,
                     );
                 }
-                let (start, step) = (323, 38);
-                let names = ["同阵容再战", "调整阵容", "返回工作台"];
-                for (i, name) in names.into_iter().enumerate() {
-                    self.line(10, start + i as i32 * step, 237, name, g.row == i)
-                }
-                self.foot("上下 选择   A 确认   B 返回工作台")
+                self.result_menu(g.row);
             }
         }
     }

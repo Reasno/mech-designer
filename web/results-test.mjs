@@ -24,12 +24,13 @@ try {
         await page.waitForTimeout(90);
     };
     const shot = label => page.screenshot({ path: path.join(out, label + '.png') });
-    const variants = [['Duel', 'Light'], ['Duo', 'Line'], ['Spectate', 'Heavy'], ['Duel', 'Hover']];
+    const variants = [['Duel', 'Light'], ['Duo', 'Line'], ['Duo', 'Heavy'], ['Duel', 'Hover']];
     for (const [i, [mode, label]] of variants.entries()) {
         await page.goto(url + '?playtest=1&finish=' + i);
         await at('Finish');
         const start = await state();
         assert.equal(start.mode, mode);
+        assert.equal(start.spectate, i === 2);
         assert.equal(start.finish[2], 1);
         assert.equal(start.replay.angle, 1);
         assert.ok(start.replay.sourceTick < start.tick);

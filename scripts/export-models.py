@@ -6,7 +6,7 @@ R=Path(__file__).resolve().parents[1]
 PAINT=sys.argv[-1]=='paint'
 assets=R/'assets'; root=assets/'blender'; previews=R/'art'/('painted' if PAINT else 'white')
 for p in [root,previews,assets/'models',assets/'arenas']:p.mkdir(parents=True,exist_ok=True)
-presets=json.loads((assets/'data/parts.json').read_text())['presets']
+presets=json.loads((R/'art/studio-builds.json').read_text())
 keys=['core','base','drive','arm','kit']; maps=['cutting-mat','paper-harbor','orbital-stand']
 groups_order=['root','legL','legR','arm','shoulderL','shoulderR','elbowR','kneeL','kneeR','footL','footR','pod']
 joints=json.loads((assets/'data/joints.json').read_text())
@@ -284,11 +284,12 @@ if sys.argv[-1]=='lod':
         export(cols,assets/'models'/('parts-lod'+str(level)+'.bin'))
     sys.exit(0)
 exec(compile((R/'scripts/hero-parts.py').read_text(),'hero-parts.py','exec'))
+exec(compile((R/'scripts/part-profiles.py').read_text(),'part-profiles.py','exec'))
 if '--arenas' not in sys.argv:
     reset();mats=matset('mechs');cols=[]
     for s in range(5):
         for i in range(6):
-            cur=col('COL_'+keys[s]+str(i));cur.use_fake_user=True;parts(s,i);cols.append(cur)
+            cur=col('COL_'+keys[s]+str(i));cur.use_fake_user=True;parts(s,i);profile(s,i);cols.append(cur)
     cam_pivot=(0,0,.5);camera_setup(cam_pivot,1.48)
     if sys.argv[-1]=='measure':
         for q in presets:

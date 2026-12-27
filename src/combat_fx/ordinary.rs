@@ -236,6 +236,9 @@ impl Brush {
             }
             5 => {
                 let nose = add(p, mul(d, 0.18));
+                if s.cluster_carrier {
+                    self.hoop(p,d,0.23,0.07,angle,TAU,12,BR,0.95);
+                }
                 let back = add(p, mul(d, -0.30));
                 for j in 0..3 {
                     let a = TAU * j as f32 / 3. + 0.27;

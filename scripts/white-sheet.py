@@ -19,7 +19,7 @@ def counts(path):
     return values
 def font(n):return ImageFont.truetype(str(root/'assets/fonts/GizletSans-Bold.ttf'),n)
 def sheet():
-    rows=json.loads((root/'assets/data/parts.json').read_text())['presets']
+    rows=json.loads((root/'art/studio-builds.json').read_text())
     models=[counts(root/'assets/models'/name) for name in ('parts.bin','parts-lod1.bin','parts-lod2.bin')]
     W,H=2160,2068;im=Image.new('RGB',(W,H),'#1b2327');d=ImageDraw.Draw(im)
     d.text((52,25),'机甲设计师',font=font(47),fill='#faf7ee')

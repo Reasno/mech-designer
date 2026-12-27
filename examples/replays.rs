@@ -1,14 +1,15 @@
 use mech_designer::{
-    parts::DB,
     sim::{Battle, MAX_TICKS, Outcome},
 };
 use std::time::Instant;
+#[path = "../tests/support/mod.rs"]
+mod support;
 fn main() {
     let samples: usize = std::env::args()
         .nth(1)
         .and_then(|s| s.parse().ok())
         .unwrap_or(3);
-    let p = &DB.presets;
+    let p = support::combat_builds();
     let mut rows = vec![];
     let now = Instant::now();
     for map in 0..3 {

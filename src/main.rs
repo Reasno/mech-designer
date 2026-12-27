@@ -31,6 +31,8 @@ struct App {
     prior_axis: (i8, i8),
     sounds: Vec<r::Sound>,
     music: Option<r::Music>,
+    battle_music: Option<r::Music>,
+    battle_track: bool,
     root: std::path::PathBuf,
     baseline: bool,
     bench: Option<usize>,
@@ -226,6 +228,33 @@ impl App {
         if let Some(m) = self.music {
             unsafe { r::UpdateMusicStream(m) }
         }
+        if let Some(m) = self.battle_music {
+            unsafe { r::UpdateMusicStream(m) }
+        }
+        let battle_page = matches!(
+            self.g.page,
+            Page::Fight | Page::Finish | Page::Pause
+        );
+        if battle_page != self.battle_track {
+            unsafe {
+                if battle_page {
+                    if let Some(m) = self.music {
+                        r::StopMusicStream(m)
+                    }
+                    if let Some(m) = self.battle_music {
+                        r::PlayMusicStream(m)
+                    }
+                } else {
+                    if let Some(m) = self.battle_music {
+                        r::StopMusicStream(m)
+                    }
+                    if let Some(m) = self.music {
+                        r::PlayMusicStream(m)
+                    }
+                }
+            }
+            self.battle_track = battle_page;
+        }
         if !self.sounds.is_empty() {
             use mech_designer::flow::replay::Angle;
             let after_replay = self.g.finish.as_ref().and_then(|f| f.replay_at(0.));
@@ -344,7 +373,19 @@ impl App {
             let b = self.g.battle.as_ref();
             let state = serde_json::json!({"page":format!("{:?}",self.g.page),"row":self.g.row,"frame":self.frames,"map":self.g.map,"duo":self.g.mode == MatchMode::Duo,"bank":b.map(|q|q.bank),"tick":b.map(|q|q.tick),"hp":b.map(|q|q.bots[0].hp),"target":b.map(|q|q.bots[0].target),"x":b.map(|q|q.bots[0].x),"entries":self.g.garage.entries.len(),"unlocked":self.g.garage.unlocked.len(),"livery":self.g.designer.livery,"reward":self.g.reward,"vertices":self.models.vertices,"draws":self.models.draws});
             let mut state = state;
+            if let Some(battle) = b {
+                state["botNames"] = serde_json::json!(battle.bots.iter().map(|bot| &bot.d.name).collect::<Vec<_>>());
+            }
             state["mode"] = format!("{:?}", self.g.mode).into();
+            state["watch"] = self.g.watch.into();
+            if let Some(cup) = &self.g.tournament {
+                state["tournament"] = serde_json::json!({
+                    "next":cup.next(),
+                    "pair":cup.next().and_then(|game|cup.pairing(game)),
+                    "winners":cup.results.map(|result|result.map(|r|r.winner)),
+                    "champion":cup.champion(),
+                });
+            }
             state["paused"] = (self.g.page == Page::Pause).into();
             state["camera"] = serde_json::json!([self.g.view, self.g.pitch]);
             if let Some(shot) = &self.g.finish {
@@ -374,6 +415,8 @@ impl App {
                 state["practice"] = b.is_training().into();
                 state["bots"] = b.bots.len().into();
                 state["spectate"] = b.spectate.into();
+                state["lastStanding"] = b.last_standing.into();
+                state["watching"] = b.watching().into();
                 state["outcome"] = b
                     .outcome
                     .map(|o| format!("{o:?}"))
@@ -415,6 +458,7 @@ impl App {
                     .into();
                 state["action"] = format!("{:?}", me.act).into();
                 state["guarding"] = me.guard.into();
+                state["shieldCounter"] = me.shield_counter_ready().into();
                 state["burstKind"] = me.d.burst_kind().name().into();
                 state["burst"] = (me.burst > 0.).into();
                 state["burstTime"] = me.burst.into();
@@ -453,6 +497,13 @@ impl App {
         }
     }
 }
+fn playtest_design(variant: usize) -> mech_designer::parts::Design {
+    mech_designer::parts::Design {
+        parts: [[0, 3, 1, 2, 1], [2, 2, 2, 3, 2], [5, 4, 3, 5, 4]][variant],
+        ..Default::default()
+    }
+}
+
 fn main() {
     let root = platform::root();
     let cap = if cfg!(feature = "gizlet-os") { 32 } else { 60 };
@@ -469,6 +520,7 @@ fn main() {
     };
     let mut sounds = vec![];
     let mut music = None;
+    let mut battle_music = None;
     if unsafe { r::IsAudioDeviceReady() } {
         for n in [
             "tick",
@@ -507,7 +559,17 @@ fn main() {
             r::SetMusicVolume(m, 0.28);
             r::PlayMusicStream(m)
         }
-        music = Some(m)
+        music = Some(m);
+        let bp = CString::new(
+            root.join("audio/battle.wav")
+                .to_string_lossy()
+                .as_bytes(),
+        )
+        .unwrap();
+        let mut bm = unsafe { r::LoadMusicStream(bp.as_ptr()) };
+        bm.looping = true;
+        unsafe { r::SetMusicVolume(bm, 0.30) };
+        battle_music = Some(bm);
     }
     let seed = (unsafe { r::GetRandomValue(1, 2147483646) }) as u64;
     let args: Vec<_> = std::env::args().collect();
@@ -541,9 +603,10 @@ fn main() {
             .find_map(|s| s.strip_prefix("--playtest-finish=")?.parse::<usize>().ok())
             .filter(|&i| i < 4)
     {
-        g.mode = [MatchMode::Duel, MatchMode::Duo, MatchMode::Spectate, MatchMode::Duel][variant];
+        g.mode = [MatchMode::Duel, MatchMode::Duo, MatchMode::Duo, MatchMode::Duel][variant];
+        g.watch = variant == 2;
         g.map = 0;
-        g.lineup[0] = mech_designer::parts::DB.presets[variant % 3].clone();
+        g.lineup[0] = playtest_design(variant % 3);
         if variant == 3 {
             g.lineup[0].parts[1] = 5;
         }
@@ -572,18 +635,18 @@ fn main() {
             g.simulate(Cmd { shoot: true, ..Cmd::default() });
             if g.page == Page::Finish { break; }
         }
-        g.battle.as_mut().unwrap().spectate = g.mode == MatchMode::Spectate;
+        g.battle.as_mut().unwrap().spectate = g.watch;
         g.dirty = false;
     }
     if args.iter().any(|s| s == "--playtest")
-        && let Some(preset) = args
+        && let Some(variant) = args
             .iter()
             .find_map(|s| s.strip_prefix("--playtest-burst=")?.parse::<usize>().ok())
             .filter(|&i| i < 3)
     {
         g.mode = MatchMode::Training;
         g.map = 0;
-        g.lineup[0] = mech_designer::parts::DB.presets[preset].clone();
+        g.lineup[0] = playtest_design(variant);
         g.start();
         g.dirty = false;
         g.battle.as_mut().unwrap().bots[0].meter = 100.;
@@ -604,6 +667,8 @@ fn main() {
         last_jump: -1.,
         sounds,
         music,
+        battle_music,
+        battle_track: false,
         root,
         baseline: std::env::args().any(|s| s == "--baseline"),
         bench,

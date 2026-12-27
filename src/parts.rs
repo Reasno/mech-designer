@@ -19,7 +19,6 @@ impl Part {
 #[derive(Deserialize)]
 pub struct Catalog {
     pub slots: Vec<Vec<Part>>,
-    pub presets: Vec<Design>,
 }
 pub static DB: LazyLock<Catalog> =
     LazyLock::new(|| serde_json::from_str(include_str!("../assets/data/parts.json")).unwrap());
@@ -64,7 +63,23 @@ pub struct Design {
     #[serde(default)]
     pub livery: u8,
 }
+impl Default for Design {
+    fn default() -> Self {
+        Self {
+            name: "自组机体".into(),
+            parts: [0, 3, 1, 2, 1],
+            livery: 0,
+        }
+    }
+}
 impl Design {
+    pub(crate) fn target() -> Self {
+        Self {
+            name: "训练靶机".into(),
+            parts: [2, 2, 2, 3, 2],
+            livery: 0,
+        }
+    }
     pub fn burst_kind(&self) -> BurstKind {
         match self.parts[0] {
             0 | 1 => BurstKind::Mobility,
@@ -83,18 +98,17 @@ impl Design {
         self.parts.iter().fold(0, |n, i| n * 6 + *i as usize)
     }
     pub fn from_code(mut n: usize) -> Self {
+        let code = n % 7776;
         let mut p = [0; 5];
         for x in p.iter_mut().rev() {
             *x = (n % 6) as u8;
             n /= 6
         }
-        let mut d = Self {
-            name: String::new(),
+        Self {
+            name: format!("机体-{code:04}"),
             parts: p,
             livery: 0,
-        };
-        d.name = format!("样机-{:04}", d.code());
-        d
+        }
     }
     pub fn p(&self, s: usize) -> &'static Part {
         &DB.slots[s][self.parts[s] as usize]

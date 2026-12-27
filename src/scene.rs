@@ -105,6 +105,9 @@ fn battle_pose(u: &mech_designer::sim::Bot, i: usize, casts: &[mech_designer::si
         _ => ("idle", 0.),
     };
     let mut pose = crate::pose::battle(u, clip, t, alpha);
+    if u.act == Action::ShieldBash {
+        pose=crate::pose::shield_press(u.d.parts[1] as usize,u.shield_age(tick) as f32+alpha);
+    }
     if u.act == Action::Skill {
         if let Some(cast) = casts
             .iter()
@@ -168,12 +171,20 @@ pub fn draw(
         let mut d = g.preview();
         if results {
             d = g.lineup[0].clone();
+            if let Some(b) = &g.battle {
+                if b.last_standing
+                    && let Some(mech_designer::sim::Outcome::Winner(id)) = b.outcome
+                {
+                    d = b.bots[id].d.clone();
+                }
+            }
             if let Some(id) = g.reward {
                 d.livery = id;
             }
         }
         let cam = if workbench {
-            cam(v(1.08, 0.94, 2.26), v(0., 0.44, 0.), 36.)
+            let lens = if g.page == Page::Parts {40.} else {36.};
+            cam(v(1.08, 0.94, 2.26), v(0., 0.44, 0.), lens)
         } else if results || g.page == Page::Paint {
             cam(v(1.42, 1.10, 2.30), v(0., 0.34, 0.), 40.)
         } else {
@@ -393,12 +404,13 @@ pub fn draw(
             let x = mix(u.old[0], u.x);
             let y = mix(u.old[1], u.y);
             let z = mix(u.old[2], u.z);
-            let col = if u.team == 0 { 0x40cbbf } else { 0xfa795e };
+            let col = if b.last_standing { crate::ui::LAST_STANDING_COLORS[i] }
+                else if u.team == 0 { 0x40cbbf } else { 0xfa795e };
             let dist = (x - cp.x).hypot(z - cp.z);
             let floor = arena::floor(b.map, x, z, y);
             crate::duel_stage::contact(x, floor, z, y - floor);
             unsafe {
-                if u.team == 0 {
+                if b.last_standing || u.team == 0 {
                     r::DrawCircle3D(v(x, floor + 0.04, z), 0.43, v(1., 0., 0.), 90., color(col))
                 } else {
                     for k in 0..3 {

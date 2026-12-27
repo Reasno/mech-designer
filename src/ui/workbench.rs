@@ -332,8 +332,7 @@ impl Ui {
             self.rect(27, y + 28, 132, 1, SEAM);
         }
 
-        let has_actions = matches!(g.slot, 3 | 4);
-        self.bench_shelf(472, 101, 151, if has_actions || g.slot == 0 { 215 } else { 103 });
+        self.bench_shelf(472, 101, 151, 215);
         self.txt(484, 110, "整机 COST", 0, SILVER);
         self.txt(483, 133, &d.cost().to_string(), 4, PORCELAIN);
         let delta = d.cost() - g.designer.cost();
@@ -342,16 +341,13 @@ impl Ui {
         } else {
             self.txt(484, 170, &format!("{delta:+}"), 2, COPPER);
         }
-        if has_actions || g.slot == 0 {
-            self.rect(484, 200, 126, 1, SEAM);
-        }
-        if g.slot == 0 {
-            use mech_designer::parts::BurstKind;
-            let (title, first, second) = match d.burst_kind() {
-                BurstKind::Mobility => ("轻型机动", "侧步省燃料", "冲刺省燃料"),
-                BurstKind::Shooting => ("中型射击", "走射不减速", "射击收招快"),
-                BurstKind::Raging => ("重型反击", "格挡后反击", "近战易破防"),
-            };
+        self.rect(484, 200, 126, 1, SEAM);
+        if g.slot < 3 {
+            let (title, first, second) = [
+                [("侧面测距","绕侧保持视线","提前瞄准敌机"),("穿侧急停","绕过敌机换侧","松杆急停转身"),("交替走射","交替主射副射","另一侧提前回位"),("高肩撞击","冲刺右肩擦敌","将敌顶离原位"),("盾压反推","L1 正面挡重击","持盾按 X 顶开"),("配重驻守","原地站稳抗击退","起步先提配重")],
+                [("滑刃","侧步后继续滑行","提前留出空位"),("滚轮","同向滚动加速","急转损失速度"),("踏停","松杆立刻停步","适合掩体边缘"),("弹跃","着地瞬间再按 B","可接一次高跳"),("履带","停稳快速转向","反向须先刹停"),("浮行","离台缓慢滑落","按住 L1 快降")],
+                [("短推","双击 B 短冲","迅速恢复操作"),("快充","落地停步松开 B","静止回充更快"),("折向","冲刺中横推摇杆","可折向一次"),("悬停","升空后松开 B","耗能短暂停高"),("双脉","冲刺后再按 B","接出第二拍"),("巡航","双击并按住 B","持续耗能加速")],
+            ][g.slot][g.candidate];
             self.txt(484, 208, title, 2, COPPER);
             self.txt(484, 244, first, 0, PORCELAIN);
             self.txt(484, 273, second, 0, PORCELAIN);
@@ -406,7 +402,7 @@ impl Ui {
         let action = match g.slot {
             3 => "试射",
             4 => "试招",
-            _ => "",
+            _ => "试驾",
         };
         let mut keys = vec![
             (19, "方向", "选件"),

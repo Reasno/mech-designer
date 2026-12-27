@@ -3,6 +3,9 @@ use crate::{
     parts::{BurstKind, Design, Rng},
 };
 mod techniques;
+mod equipment;
+mod seawall;
+pub use seawall::{SHIELD_CONTACT, SHIELD_RECOVERY};
 pub use techniques::{Cast, Impact, ImpactKind};
 pub use crate::parts::BurstKind as AwakenType;
 
@@ -17,6 +20,8 @@ const BURST_SHOOT_RATE: f32 = 1.25;
 pub const BURST_DURATION: f32 = 6.;
 pub const DT: f32 = 1. / 60.;
 pub const MAX_TICKS: u32 = 10800;
+pub const LAST_STANDING_OVERTIME: u32 = 180 * 60;
+const OVERTIME_DRAIN: i32 = 6;
 const OPPONENT_AIM_TICKS: u32 = 18;
 const OPPONENT_TEAM_GAP_TICKS: u32 = 36;
 const GUARD_RECHARGE_DELAY: f32 = 0.32;
@@ -90,6 +95,7 @@ pub struct Cmd {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
     Idle,
+    ShieldBash,
     Main,
     Sub,
     Melee,
@@ -106,7 +112,7 @@ impl Action {
         let ticks = match self {
             Self::Main => 70,
             Self::Sub => 86,
-            Self::Melee => 92,
+            Self::Melee | Self::ShieldBash => 92,
             Self::Skill => 114,
             _ => return None,
         };
@@ -120,9 +126,9 @@ pub struct HitReaction {
     pub direction: [f32; 2],
 }
 pub const MELEE: [MeleeBeat; 3] = [
-    MeleeBeat { hit: 5, link: 10, end: 15, reach: 1.65, damage: 45., drive: 1.1 },
-    MeleeBeat { hit: 5, link: 10, end: 16, reach: 1.8, damage: 55., drive: 1.6 },
-    MeleeBeat { hit: 8, link: 0, end: 21, reach: 2.05, damage: 85., drive: 3.5 },
+    MeleeBeat { hit: 5, link: 10, end: 15, reach: 1.65, damage: 45., drive: 1.1, knockback: 1.1 },
+    MeleeBeat { hit: 5, link: 10, end: 16, reach: 1.8, damage: 55., drive: 1.6, knockback: 1.6 },
+    MeleeBeat { hit: 8, link: 0, end: 21, reach: 2.05, damage: 85., drive: 3.5, knockback: 0. },
 ];
 pub struct MeleeBeat {
     pub hit: u32,
@@ -131,9 +137,11 @@ pub struct MeleeBeat {
     pub reach: f32,
     damage: f32,
     drive: f32,
+    knockback: f32,
 }
 #[derive(Clone)]
 pub struct Bot {
+    equipment: equipment::Equipment,
     pub d: Design,
     pub team: usize,
     pub x: f32,
@@ -205,6 +213,7 @@ impl Bot {
                     | Action::Dash
                     | Action::Step
                     | Action::Melee
+                    | Action::ShieldBash
                     | Action::Skill
             )
             && (self.act == Action::Idle || self.act == Action::Sub || self.burst > 0.)
@@ -213,6 +222,7 @@ impl Bot {
         let max = d.p(0).n("hp") as i32;
         let fuel = d.p(2).n("tank");
         Self {
+            equipment: Default::default(),
             d,
             team: t,
             x,
@@ -357,6 +367,8 @@ pub struct Shot {
     pub wait: f32,
     pub age: f32,
     pub bounce: u8,
+    pub cluster_carrier: bool,
+    cluster_hits: u8,
     pub kind: u8,
     pub alt: bool,
     pub home: bool,
@@ -469,10 +481,12 @@ pub fn restore(max: i32, bank: i32, cost: i32) -> i32 {
 }
 pub struct Battle {
     pub drill: bool,
+    pub shield_drill: bool,
     /// 教学/训练：敌方机体静止、不受伤，战斗不结算、不限时。
     pub training: bool,
     /// 旁观：所有机体（含 0 号槽）都由 AI 驱动，玩家只控制镜头。
     pub spectate: bool,
+    pub last_standing: bool,
     pub bots: Vec<Bot>,
     pub shots: Vec<Shot>,
     pub releases: Vec<Release>,
@@ -512,7 +526,7 @@ impl Battle {
             vec![
                 Bot::new(design, 0, 0., -1.2, 1),
                 Bot::new(
-                    crate::parts::DB.presets[1].clone(),
+                    Design::target(),
                     usize::from(kind != 4),
                     0.,
                     1.,
@@ -551,6 +565,26 @@ impl Battle {
             .collect();
         Self::with_bots(map, bots, seed)
     }
+    pub fn last_standing(map: usize, roster: [Design; 4], seed: u64) -> Self {
+        let starts = [(-7.5, -8.4), (7.5, -8.4), (7.5, 8.4), (-7.5, 8.4)];
+        let bots = roster.into_iter().enumerate().map(|(i, design)| {
+            let (x, z) = starts[i];
+            let target = (i + 1) % starts.len();
+            let (tx, tz) = starts[target];
+            let mut bot = Bot::new(design, i, x, z, target);
+            bot.yaw = (tx - x).atan2(tz - z);
+            bot
+        }).collect();
+        let mut battle = Self::with_bots(map, bots, seed);
+        battle.last_standing = true;
+        battle.bank = [0; 2];
+        battle
+    }
+
+    pub fn watching(&self) -> bool {
+        self.spectate || (self.last_standing && !self.bots[0].alive())
+    }
+
     pub(crate) fn training(map: usize, roster: [Design; 3], seed: u64) -> Self {
         let [player, first, second] = roster;
         let mut battle = Self::with_bots(
@@ -569,8 +603,10 @@ impl Battle {
         Self {
             map,
             drill: false,
+            shield_drill: false,
             training: false,
             spectate: false,
+            last_standing: false,
             bots,
             shots: Vec::with_capacity(96),
             releases: Vec::with_capacity(24),
@@ -618,6 +654,7 @@ impl Battle {
         };
         let mut z = if d > range { 0.95 } else if d < retreat { -0.32 } else { rush };
         let mut x = if d > range + 1. { -0.16 * side } else { -strafe * side };
+        if b.d.parts[3]==5 && sight && d<6.5 {z=-0.9;}
         if !sight {
             let flank = if b.x.abs() > 1. {
                 b.x.signum()
@@ -641,7 +678,8 @@ impl Battle {
             .any(|s| s.target == i && s.wait <= 0. && (s.p[0] - b.x).hypot(s.p[2] - b.z) < 3.);
         let style = b.style();
         let step = threat && clock % 32 < 12 && !b.hot && b.fuel >= style.step_cost + 7.;
-        let guard = !step
+        let answer_close = b.shield_counter_ready() && sight && d<2.15;
+        let guard = answer_close || !step
             && threat
             && b.counter <= 0.
             && ((b.fuel >= style.step_cost + 17. && !b.hot) || (b.guard && b.fuel > 12.));
@@ -666,12 +704,17 @@ impl Battle {
         let change = self.bots.len() == 4
             && clock % 132 < 6
             && (!sight || ally.is_some_and(|a| a.target == b.target && d > 9.));
+        let stay= b.d.parts[2]==1 && b.fuel<b.d.p(2).n("tank")*0.3 && !threat && !b.hot;
+        if stay {x=0.;z=0.;}
+        let twin_follow=b.d.parts[2]==4 && b.equipment.pulse>0. && b.act==Action::Idle && d>4.;
+        let pivot_boost=b.d.parts[2]==2 && b.act==Action::Dash && b.equipment.steer && threat;
+        if pivot_boost {x=side;z=0.;}
         Cmd {
             x,
             z,
-            shoot: sight && d < b.d.p(3).n("range"),
+            shoot: sight && d < b.d.p(3).n("range") && (b.d.parts[3]!=5 || d>4.7),
             sub: sight && d < 14. && clock % 70 < 14,
-            melee: d < 1.7,
+            melee: answer_close || d < 1.7,
             skill: match b.d.parts[4] {
                 0 => sight && (d < 3.4 || threat),
                 1 => sight && d < 12.,
@@ -680,10 +723,10 @@ impl Battle {
                 4 => guard_ally || threat || (d < 6. && b.hp < b.max * 2 / 3),
                 _ => (sight && d < 9.) || b.fuel < b.d.p(2).n("tank") * 0.47,
             },
-            jump: (!sight && clock % 100 < 6) || clock % 210 < 6,
-            rise: !sight && clock % 100 < 28,
-            dash: !threat && d > 11. && clock % 100 < 6,
-            step,
+            jump: (!sight && clock % 100 < 6) || clock % 210 < 6 || (b.d.parts[1]==3 && b.equipment.rebound>0. && threat),
+            rise: (!sight && clock % 100 < 28) || (b.d.parts[2]==5 && b.act==Action::Dash && d>8. && !threat),
+            dash: twin_follow || (!threat && d > 11. && clock % 100 < 6),
+            step: step && !answer_close,
             guard,
             lock: change,
             burst: b.meter >= 100.,
@@ -710,7 +753,7 @@ impl Battle {
             }
         }
         let n = self.bots.len();
-        let paced = player.is_some() && !self.spectate && !self.training && !self.drill;
+        let paced = player.is_some() && !self.spectate && !self.training && !self.drill && !self.last_standing;
         for i in 0..n {
             if self.training && i != 0 {
                 dec(&mut self.bots[i].flash);
@@ -719,6 +762,9 @@ impl Battle {
             }
             let mut c = if i == 0 && player.is_some() && !self.spectate {
                 player.unwrap()
+            } else if self.shield_drill && i == 1 {
+                // A visible charge, a single real projectile, then time to experiment.
+                Cmd { sub: self.tick % 138 == 48, ..Cmd::default() }
             } else if self.drill || self.training {
                 Cmd::default()
             } else {
@@ -735,7 +781,9 @@ impl Battle {
                 a
             };
             if !self.bots[i].alive() {
-                self.revive(i);
+                if !self.last_standing {
+                    self.revive(i);
+                }
                 continue;
             }
             if c.lock {
@@ -750,6 +798,7 @@ impl Battle {
             }
             let t = self.bots[i].target;
             let pt = self.bots[t].pos();
+            let foe_yaw = self.bots[t].yaw;
             let opponent = paced && self.bots[i].team != self.bots[0].team;
             let b = &mut self.bots[i];
             b.old = [b.x, b.y, b.z];
@@ -814,7 +863,7 @@ impl Battle {
             }
             b.recover_action();
             let mut reeling = matches!(b.act, Action::Stagger | Action::GuardBreak | Action::Down);
-            if c.burst && b.meter >= 100. && b.protect == 0. && !reeling {
+            if c.burst && b.meter >= 100. && b.protect == 0. && !reeling && b.act!=Action::ShieldBash {
                 b.meter = 0.;
                 b.burst = BURST_DURATION;
                 b.burst_origin = [b.x, b.y, b.z];
@@ -825,13 +874,21 @@ impl Battle {
             }
             let h = arena::floor(self.map, b.x, b.z, b.y);
             let grounded = b.y <= h + 0.025 && b.vy <= 0.;
-            let mut hard = reeling || b.act == Action::Land;
+            let side=(b.x-pt[0])*foe_yaw.cos()-(b.z-pt[2])*foe_yaw.sin();
+            let flank_sight=b.d.parts[0]<=1 && (pt[0]-b.x).hypot(pt[2]-b.z)<12.
+                && arena::clear(self.map,b.pos(),pt);
+            b.profile_tick(c,grounded,side/(b.x-pt[0]).hypot(b.z-pt[2]).max(0.01),flank_sight);
+            if b.d.parts[1]==3 && c.jump && b.equipment.rebound>0. && !b.equipment.rebounded && b.act==Action::Land {
+                b.act=Action::Idle;b.hold=0.;b.vy=7.6;b.equipment.rebounded=true;
+            }
+            let mut hard = reeling || matches!(b.act, Action::Land | Action::ShieldBash);
             if hard {
                 c = Cmd::default()
             }
             let goal = fx.atan2(fz);
-            let turn = b.d.p(0).n("turn").to_radians() * DT;
-            if !reeling {
+            let pivot=if b.d.parts[1]==4 {if c.x.hypot(c.z)<0.1 {1.7} else {0.58}} else {1.};
+            let turn = b.d.p(0).n("turn").to_radians() * DT * pivot * if b.equipment.brake>0. {3.} else {1.};
+            if !reeling && b.act != Action::ShieldBash {
                 b.yaw += wrap(goal - b.yaw).clamp(-turn, turn);
             }
             let mov = c.x.hypot(c.z).max(1.);
@@ -839,7 +896,7 @@ impl Battle {
             let mut mx = (c.z * fx - c.x * fz) / mov;
             let mut mz = (c.z * fz + c.x * fx) / mov;
             let free = b.act == Action::Idle
-                || (b.burst > 0. && !matches!(b.act, Action::Skill | Action::Melee));
+                || (b.burst > 0. && !matches!(b.act, Action::Skill | Action::Melee | Action::ShieldBash));
             let cancel = free
                 || matches!(b.act, Action::Main | Action::Sub)
                 || (b.act == Action::Melee && b.confirmed && c.step);
@@ -851,14 +908,16 @@ impl Battle {
             };
             let style = b.style();
             let step_cost = style.step_cost * fuel_scale;
-            let dash_cost = style.dash_cost * fuel_scale;
+            let second=b.d.parts[2]==4 && b.equipment.pulse>0.;
+            if second && c.jump {c.dash=true;}
+            let dash_cost = style.dash_cost * fuel_scale * if second {0.42} else {1.};
             let speed_scale = if mobility {
                 BURST_MOBILITY_SCALE
             } else {
                 1.
             };
             if (c.step || c.dash)
-                && cancel
+                && (cancel || (second && c.dash && b.act==Action::Dash))
                 && !b.hot
                 && b.fuel >= if c.step { step_cost } else { dash_cost }
             {
@@ -871,6 +930,8 @@ impl Battle {
                 b.dz = az;
                 b.act = if c.step { Action::Step } else { Action::Dash };
                 b.hold = if c.step { STEP_TIME } else { 0.35 };
+                b.start_boost(c.step);
+                if second && !c.step {b.equipment.pulse=0.;b.hold=0.24;}
                 b.fuel -= if c.step { step_cost } else { dash_cost };
                 if c.step {
                     b.aim_gen = b.aim_gen.wrapping_add(1)
@@ -886,10 +947,11 @@ impl Battle {
                     hard = true;
                 }
             }
-            if c.jump && grounded && !hard && !b.hot && !b.guard {
-                b.vy = 5.8
+            b.sustain_boost(c,mx,mz);
+            if c.jump && grounded && !hard && !b.hot && !b.guard && !b.equipment.rebounded && !c.dash {
+                b.vy = 5.8;
             }
-            if c.rise && b.y < 4.8 && !b.hot && !hard && !b.guard && b.fuel > 0. {
+            if c.rise && !(b.act==Action::Dash && b.d.parts[2]==5) && b.y < 4.8 && !b.hot && !hard && !b.guard && b.fuel > 0. {
                 b.vy = (b.vy + 20. * DT).min(4.1);
                 b.fuel -= b.d.p(2).n("rise_cost") * DT * fuel_scale
             }
@@ -897,9 +959,11 @@ impl Battle {
                 let speed = if b.act == Action::Step {
                     b.d.p(1).n("step") / STEP_TIME
                 } else {
-                    b.d.p(2).n("dash")
+                    b.d.p(2).n("dash") * if b.d.parts[2]==5 {0.65+0.7*b.equipment.spool} else {1.}
                 } * speed_scale;
                 (b.dx * speed, b.dz * speed)
+            } else if b.act == Action::ShieldBash {
+                b.shield_step(self.tick)
             } else if b.act == Action::Melee {
                 let beat = &MELEE[b.melee_step as usize];
                 let delta = [pt[0] - b.x, pt[2] - b.z];
@@ -928,17 +992,23 @@ impl Battle {
                 };
                 (mx * speed, mz * speed)
             };
-            let aa = if matches!(b.act, Action::Dash | Action::Step | Action::Melee) {
+            let aa = if matches!(b.act, Action::Dash | Action::Step | Action::Melee | Action::ShieldBash) {
                 1000.
             } else if reeling {
                 15.
             } else {
                 b.d.p(1).n("accel")
             };
+            let (wx,wz,aa)=b.equip_ground_motion(wx,wz,aa,grounded);
             b.vx += (wx - b.vx).clamp(-aa * DT, aa * DT);
             b.vz += (wz - b.vz).clamp(-aa * DT, aa * DT);
             (b.x, b.z) = arena::move_axis(self.map, b.x, b.y, b.z, b.vx * DT, b.vz * DT);
             b.vy -= 13. * DT;
+            if !hard && !c.rise && b.equipment.glide>0. && !b.hot {b.vy=0.;}
+            if b.d.parts[1]==5 && !hard && !b.hot && !c.guard && !grounded {b.vy=b.vy.max(-1.8);}
+            if b.equipment.glide>0. && !hard && !c.rise {
+                b.vx*=0.62;b.vz*=0.62;
+            }
             let ny = b.y + b.vy * DT;
             if b.vy > 0. && arena::solid(self.map, b.x, ny + 0.94, b.z, 0.09) {
                 b.vy = 0.
@@ -948,6 +1018,10 @@ impl Battle {
             let floor = arena::floor(self.map, b.x, b.z, b.old[1].max(b.y));
             if b.y <= floor {
                 if !reeling && !grounded && b.vy < -0.9 {
+                    if b.d.parts[1]==3 {
+                        if b.equipment.rebounded {b.equipment.rebounded=false;b.equipment.rebound=0.;}
+                        else {b.equipment.rebound=0.18;}
+                    }
                     b.act = Action::Land;
                     b.hold = b.d.p(1).n("landing") + if b.hot { 0.38 } else { 0. }
                 }
@@ -958,7 +1032,8 @@ impl Battle {
                     && !b.guard
                     && b.guard_recharge <= 0.
                 {
-                    b.fuel = (b.fuel + b.d.p(2).n("charge") * DT).min(b.d.p(2).n("tank"));
+                    let rate=if b.d.parts[2]==1 {if b.equipment.rest>=0.20 {1.30} else {0.75}} else {1.};
+                    b.fuel = (b.fuel + b.d.p(2).n("charge") * DT *rate).min(b.d.p(2).n("tank"));
                     if b.fuel >= 22. {
                         b.hot = false
                     }
@@ -970,8 +1045,13 @@ impl Battle {
             }
             b.phase += b.vx.hypot(b.vz) * DT * 4.;
             b.guard &= b.act == Action::Idle;
+            // The two conversions spend the same counter. Held melee cannot
+            // automatically cash a new block before the player sees it.
+            let manual = i == 0 && player.is_some() && !self.spectate;
+            let shield_answer = b.guard && b.shield_counter_ready() && c.melee
+                && (!manual || melee_pressed);
             if hard
-                || b.guard
+                || (b.guard && !shield_answer)
                 || matches!(
                     b.act,
                     Action::Step | Action::Dash | Action::Down | Action::Land
@@ -979,7 +1059,10 @@ impl Battle {
             {
                 continue;
             }
-            let started = if b.act == Action::Melee {
+            let started = if shield_answer {
+                b.push_off(self.tick);
+                Some(Action::ShieldBash)
+            } else if b.act == Action::Melee {
                 b.melee_buffered |= melee_pressed;
                 let beat = &MELEE[b.melee_step as usize];
                 if beat.link > 0
@@ -1021,8 +1104,26 @@ impl Battle {
                 }
             }
         }
+        for i in 0..n {
+            let a=&self.bots[i];
+            if !a.alive() || !a.equipment.ram || a.act!=Action::Dash {continue}
+            let (sx,sz)=(a.yaw.cos(),-a.yaw.sin());
+            if let Some(j)=self.bots.iter().position(|b|{
+                let (x,z)=(b.x-a.x,b.z-a.z);
+                b.alive() && b.team!=a.team && (a.y-b.y).abs()<0.8 && x.hypot(z)<1.18
+                    && x*sx+z*sz>0.10 && arena::clear(self.map,a.pos(),b.pos())
+            }){
+                self.bots[i].equipment.ram=false;
+                let b=&mut self.bots[j];
+                if !b.guard && !b.equipment.braced && !(self.training && j!=0) {
+                    for _ in 0..5 {(b.x,b.z)=arena::move_axis(self.map,b.x,b.y,b.z,sx*0.18,sz*0.18);}
+                }
+                self.impact(self.bots[j].pos(),self.bots[i].team,ImpactKind::Chip,[sx,0.,sz],Some((i,j)));
+            }
+        }
         self.advance_casts();
         self.projectiles();
+        self.shield_contacts();
         // Resolve swings that connect on the same tick together so either fighter can trade.
         let mut contacts = [None; 4];
         for (i, contact) in contacts.iter_mut().enumerate().take(n) {
@@ -1053,7 +1154,16 @@ impl Battle {
             return;
         }
         self.settle();
-        if self.outcome.is_none() && self.tick >= MAX_TICKS {
+        if self.last_standing && self.outcome.is_none()
+            && self.tick > LAST_STANDING_OVERTIME
+            && (self.tick - LAST_STANDING_OVERTIME) % 30 == 0
+        {
+            for bot in &mut self.bots {
+                bot.hp = (bot.hp - OVERTIME_DRAIN).max(0);
+            }
+            self.settle();
+        }
+        if !self.last_standing && self.outcome.is_none() && self.tick >= MAX_TICKS {
             let vitality = |t| {
                 self.bots
                     .iter()
@@ -1106,6 +1216,7 @@ impl Battle {
         b.y = 0.;
         b.old = [b.x, b.y, b.z];
         b.hp = b.respawn_hp;
+        b.equipment=Default::default();
         b.fuel = b.d.p(2).n("tank");
         b.vy = 0.;
         b.vx = 0.;
@@ -1157,7 +1268,11 @@ impl Battle {
     }
     fn fire(&mut self, i: usize, alt: bool) {
         let j = self.bots[i].target;
-        let tgt = self.bots[j].pos();
+        let mut tgt = self.bots[j].pos();
+        if self.bots[i].survey_lock() || (self.bots[i].d.parts[3]==5 && !alt) {
+            let lead=(dist(&self.bots[i],&self.bots[j])/19.).min(0.28);
+            tgt[0]+=self.bots[j].vx*lead;tgt[2]+=self.bots[j].vz*lead;
+        }
         let genid = self.bots[j].aim_gen;
         let b = &mut self.bots[i];
         let a = b.d.p(3);
@@ -1167,18 +1282,23 @@ impl Battle {
             * if b.counter > 0. { COUNTER_DAMAGE } else { 1. };
         b.counter = 0.;
         b.cd[alt as usize] = a.n(if alt { "sub_cd" } else { "cooldown" });
+        if b.d.parts[0]==2 && b.equipment.last_gun==Some(!alt) {
+            b.cd[(!alt) as usize]=(b.cd[(!alt) as usize]-0.18).max(0.);
+        }
+        b.equipment.last_gun=Some(alt);
         b.act = if alt { Action::Sub } else { Action::Main };
         b.hold = b.shot_recovery(alt);
         b.protect = 0.;
         let count = match (k, alt) {
-            (1, _) | (3, true) | (5, false) => 3,
+            (1, true) => 2,
+            (1, false) | (3, true) => 3,
             (5, true) => 2,
             _ => 1,
         };
         let range = a.n("range");
         let d = (p[0] - tgt[0]).hypot(p[2] - tgt[2]);
         let red = d < range && d > 0.01 && arena::clear(self.map, p, tgt);
-        let yaw = if red {
+        let yaw = if red && !(k==3 && alt) {
             (tgt[0] - p[0]).atan2(tgt[2] - p[2])
         } else {
             b.yaw
@@ -1196,8 +1316,8 @@ impl Battle {
             }
             let spread = if k == 3 && alt {
                 (n as f32 - 1.) * 0.035
-            } else if (k == 1 && alt) || (k == 5 && !alt) {
-                (n as f32 - 1.) * 0.064
+            } else if k==1 && alt {
+                (n as f32*2.-1.)*0.12
             } else {
                 0.
             };
@@ -1206,6 +1326,7 @@ impl Battle {
                 (3, false) => a.n("windup"),
                 (3, true) => a.n("windup") + n as f32 * 0.065,
                 (1, false) => n as f32 * 0.065,
+                (1, true) => n as f32 * 0.12,
                 (5, true) => n as f32 * 0.26,
                 _ => 0.,
             };
@@ -1227,9 +1348,11 @@ impl Battle {
                 wait: delay,
                 age: 0.,
                 bounce: u8::from(k == 2 && alt),
+                cluster_carrier:k==5 && !alt,
+                cluster_hits:0,
                 kind: k,
                 alt,
-                home: red,
+                home: red && !(k==1 && alt || k==5 && !alt),
             })
         }
         self.cue = 1;
@@ -1237,6 +1360,8 @@ impl Battle {
     fn projectiles(&mut self) {
         let mut hits = Vec::new();
         let mut ric = Vec::new();
+        let mut expanded=Vec::new();
+        let mut cluster_contacts=Vec::new();
         let bots = &self.bots;
         let map = self.map;
         let releases = &mut self.releases;
@@ -1284,6 +1409,16 @@ impl Battle {
             if s.ttl <= 0. {
                 return false;
             }
+            let carrier=s.cluster_carrier;
+            if carrier && s.age>=0.22 {
+                for angle in [-0.28_f32,0.,0.28] {
+                    let mut child=s.clone();
+                    let (sn,cs)=angle.sin_cos();
+                    child.v[0]=s.v[0]*cs+s.v[2]*sn;child.v[2]=s.v[2]*cs-s.v[0]*sn;
+                    child.cluster_carrier=false;expanded.push(child);
+                }
+                return false;
+            }
             let t = &bots[s.target];
             if t.aim_gen != s.lock_epoch {
                 s.home = false
@@ -1325,13 +1460,24 @@ impl Battle {
                     }
                 }
                 ric.push((lo, s.v));
-                if s.bounce > 0 {
+                if s.kind==2 && s.bounce > 0 {
                     s.bounce = 0;
                     s.p = old;
                     s.path.push(lo);
-                    s.v[0] *= -1.;
-                    s.v[1] = s.v[1].abs();
-                    s.v[2] *= -1.;
+                    // Identify the contacted face, preserving tangent velocity.
+                    let mut normal=[0.,1.,0.];
+                    if let Some(a)=arena::MAPS[map].iter().find(|a| a[8]>0. && (hi[0]-a[0]).abs()<=a[2]*0.5 && (hi[2]-a[1]).abs()<=a[3]*0.5 && hi[1]>a[6] && hi[1]<arena::top(a,hi[0])-0.014) {
+                        let top=arena::top(a,hi[0])-0.015;
+                        let ds=[((hi[0]-a[0]).abs()-a[2]*0.5).abs(), (hi[1]-top).abs().min((hi[1]-a[6]).abs()), ((hi[2]-a[1]).abs()-a[3]*0.5).abs()];
+                        let k=(0..3).min_by(|x,y|ds[*x].total_cmp(&ds[*y])).unwrap();
+                        normal=[0.;3];normal[k]=1.;
+                        if k==1 && a[7]!=0. && (hi[1]-top).abs()<(hi[1]-a[6]).abs() {
+                            normal[0]=-a[7]*a[4]/a[2];let len=normal[0].hypot(1.);normal[0]/=len;normal[1]/=len;
+                        }
+                    }
+                    let dot=(0..3).map(|k|normal[k]*s.v[k]).sum::<f32>();
+                    for k in 0..3 {s.v[k]-=2.*dot*normal[k];}
+                    s.home=false;
                     return true;
                 }
                 finish(s, lo);
@@ -1341,24 +1487,32 @@ impl Battle {
                 if b.team == bots[s.owner].team || !b.alive() {
                     continue;
                 }
+                let cluster=s.kind==5 && !s.alt;
+                if cluster && (s.cluster_hits & (1<<j)!=0 || cluster_contacts.contains(&(s.action_id,j))) {continue;}
                 let p = b.pos();
                 let dx = s.p[0] - old[0];
                 let dz = s.p[2] - old[2];
                 let u = (((p[0] - old[0]) * dx + (p[2] - old[2]) * dz)
                     / (dx * dx + dz * dz).max(0.00001))
                 .clamp(0., 1.);
-                if (p[0] - old[0] - u * dx).hypot(p[2] - old[2] - u * dz) < s.width
+                let shield=b.d.parts[0]==4 && b.guard && -dx*b.yaw.sin()-dz*b.yaw.cos()>0.;
+                if !carrier && (p[0] - old[0] - u * dx).hypot(p[2] - old[2] - u * dz) < s.width+if shield {0.72} else {0.}
                     && (p[1] - (old[1] + u * (s.p[1] - old[1]))).abs() < 0.5
                 {
                     let point = techniques::forward(old, s.p, u);
                     finish(s, point);
                     hits.push((s.owner, j, s.damage, s.action_id, point, s.v));
+                    if cluster {cluster_contacts.push((s.action_id,j));}
                     return false;
                 }
             }
             s.path.push(s.p);
             true
         });
+        self.shots.extend(expanded.into_iter().take(96-self.shots.len()));
+        for (id,j) in cluster_contacts {
+            for s in self.shots.iter_mut().filter(|s|s.action_id==id && s.kind==5 && !s.alt) {s.cluster_hits |= 1<<j;}
+        }
         for (i, j, d, id, p, v) in hits {
             self.hit_at(i, j, d, id, p, v, false);
         }
@@ -1490,11 +1644,12 @@ impl Battle {
             // 霸体觉醒：掉血但不产生僵直，也不打断近战与大招。
             None
         } else if !guarded || ko {
-            let speed = beat.map_or(1.05 + 2.45 * reaction.strength, |m| m.drive * stability);
+            let speed = beat.map_or(1.05 + 2.45 * reaction.strength, |m| m.knockback * stability);
             if guard_broken {
-                b.break_guard([dx, dz], speed.max(2.));
+                let push = if beat.is_some_and(|m| m.knockback == 0.) { 0. } else { speed.max(2.) };
+                b.break_guard([dx, dz], push);
             } else {
-                b.recoil(reaction, true, speed);
+                b.recoil(reaction, true, if b.equipment.braced {0.} else {speed});
             }
             b.chain = 0.55;
             b.combo += 1;
@@ -1542,6 +1697,24 @@ impl Battle {
         !guarded
     }
     pub fn settle(&mut self) {
+        if self.last_standing {
+            let mut lone = None;
+            let mut survivors = 0;
+            for bot in &mut self.bots {
+                if bot.alive() {
+                    survivors += 1;
+                    lone = Some(bot.team);
+                } else {
+                    bot.deaths = 1;
+                }
+            }
+            self.outcome = match survivors {
+                0 => Some(Outcome::Draw),
+                1 => lone.map(Outcome::Winner),
+                _ => None,
+            };
+            return;
+        }
         for team in 0..2 {
             let ids: Vec<usize> = (0..self.bots.len())
                 .filter(|&i| {
@@ -1581,11 +1754,11 @@ impl Battle {
 #[cfg(test)]
 mod contact_tests {
     use super::*;
-    use crate::parts::DB;
+    use crate::test_designs::combat_builds;
     #[test]
     fn human_opponents_leave_openings_and_do_not_start_in_unison() {
         for duo in [false, true] {
-            let d = DB.presets[1].clone();
+            let d = Design::target();
             let mut b = Battle::new(0, vec![d; if duo { 4 } else { 2 }], 81);
             let mut starts = [0; 4];
             let mut team_last = None;
@@ -1614,7 +1787,7 @@ mod contact_tests {
     }
     #[test]
     fn spectator_camera_input_does_not_change_ai_combat() {
-        let roster = DB.presets.to_vec();
+        let roster = combat_builds();
         let matchup = vec![roster[0].clone(), roster[1].clone()];
         let mut ordinary = Battle::new(0, matchup.clone(), 17);
         let mut watched = Battle::new(0, matchup, 17);
@@ -1629,7 +1802,7 @@ mod contact_tests {
         }
     }
     fn duel() -> Battle {
-        let mut b = Battle::new(0, vec![DB.presets[0].clone(); 4], 7);
+        let mut b = Battle::new(0, vec![Design::default(); 4], 7);
         for (i, a) in b.bots.iter_mut().enumerate() {
             a.x = 0.;
             a.z = if i < 2 { 0. } else { 1.3 };
@@ -1805,7 +1978,31 @@ mod contact_tests {
             }
             assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 1, 2]);
             assert!(hits[2].1 > hits[0].1 && hits[2].1 > hits[1].1);
-            assert!(hits[2].2 > hits[1].2 && hits[1].2 > hits[0].2);
+            assert!(hits[1].2 > hits[0].2);
+        }
+    }
+    #[test]
+    fn melee_finisher_keeps_targets_in_follow_up_range_even_on_guard_break() {
+        for guard in [false, true] {
+            let mut b = duel();
+            b.drill = true;
+            b.bots[0].z = -2.;
+            b.bots[2].z = b.bots[0].z + MELEE[2].reach - 0.02;
+            b.bots[2].yaw = std::f32::consts::PI;
+            b.bots[2].guard = guard;
+            b.bots[2].fuel = 10.;
+            assert!(b.hit_direct(0, 2, MELEE[2].damage, 1, Some(&MELEE[2])));
+            assert_eq!(b.bots[2].act, if guard { Action::GuardBreak } else { Action::Stagger });
+            for _ in 0..30 {
+                b.advance(Some(Cmd::default()));
+            }
+            let gap = dist(&b.bots[0], &b.bots[2]);
+            assert!(gap <= MELEE[0].reach + 0.45, "guard={guard}: target drifted to {gap:.3}");
+            let hp = b.bots[2].hp;
+            for _ in 0..8 {
+                b.advance(Some(Cmd { melee: true, ..Cmd::default() }));
+            }
+            assert!(b.bots[2].hp < hp, "guard={guard}: follow-up missed");
         }
     }
     #[test]
@@ -1880,7 +2077,7 @@ mod contact_tests {
         assert!(b.bots[0].reaction.is_none());
     }
     fn mixed_duel() -> Battle {
-        let p = &DB.presets;
+        let p = combat_builds();
         let mut b = Battle::new(0, vec![p[0].clone(), p[2].clone(), p[1].clone(), p[0].clone()], 7);
         for (i, a) in b.bots.iter_mut().enumerate() {
             a.x = 0.;
@@ -2076,7 +2273,7 @@ mod contact_tests {
     }
     #[test]
     fn practice_targets_stand_still_and_ignore_damage_and_time_limit() {
-        let roster = std::array::from_fn(|i| DB.presets[i].clone());
+        let roster = combat_builds();
         let mut b = Battle::training(0, roster, 7);
         let spots: Vec<[f32; 3]> = b.bots[1..].iter().map(|bot| bot.pos()).collect();
         let hp: Vec<i32> = b.bots[1..].iter().map(|bot| bot.hp).collect();

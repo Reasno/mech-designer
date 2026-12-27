@@ -187,7 +187,15 @@ pub fn battle(u: &Bot, clip: &str, t: f32, alpha: f32) -> Pose {
             let heading = (u.vx * u.yaw.sin() + u.vz * u.yaw.cos()) / speed.max(0.1);
             let phase =
                 (u.phase + speed * mech_designer::sim::DT * 4. * alpha) / std::f32::consts::TAU;
-            if biped {
+            if base<=1 {
+                p=Pose::default();
+                p.pitch=heading*strength*if base==1 {0.14} else {0.075};
+                p.lift=-0.018*strength;
+                for side in 0..2 {
+                    let sign=if side==0 {1.} else {-1.};
+                    p.foot(base,side,sign*0.042*strength,0.,0.);
+                }
+            } else if biped {
                 let wave = (phase * std::f32::consts::TAU).sin();
                 p.lift = (-0.035 + 0.010 * wave.abs()) * strength;
                 p.pitch = 0.095 * heading * strength;
@@ -306,6 +314,20 @@ pub fn battle(u: &Bot, clip: &str, t: f32, alpha: f32) -> Pose {
             }
         }
         _ => (),
+    }
+    p
+}
+
+pub fn shield_press(base: usize, age: f32) -> Pose {
+    use mech_designer::sim::{SHIELD_CONTACT, SHIELD_RECOVERY};
+    let at=SHIELD_CONTACT as f32;
+    let reach=if age<at {(age/at).powi(2)} else {
+        (1.-(age-at)/(SHIELD_RECOVERY as f32-at)).clamp(0.,1.).powi(2)
+    };
+    let mut p=Pose {pitch:0.08+0.19*reach,lift:-0.025, ..Pose::default()};
+    for side in 0..2 {
+        p.reach(side,-0.58-0.43*reach,-0.49+0.34*reach);
+        if base<4 {p.foot(base,side,if side==0 {0.085+0.06*reach} else {-0.07},0.,0.);}
     }
     p
 }
