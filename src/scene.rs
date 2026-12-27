@@ -79,6 +79,47 @@ fn technique_preview(b: &Battle, m: &mut Models) {
     }
 }
 
+fn battle_pose(u: &mech_designer::sim::Bot, i: usize, casts: &[mech_designer::sim::Cast],
+               tick: u32, floor: f32, alpha: f32) -> Pose {
+    let fly = u.y > floor + 0.12;
+    let (clip, t) = match u.act {
+        Action::Down => ("down", 1. - u.hold / 0.58),
+        Action::Melee => (
+            ["melee", "melee_return", "melee_finish"][u.melee_step as usize],
+            ((tick - u.melee_born) as f32 + alpha)
+                / mech_designer::sim::MELEE[u.melee_step as usize].end as f32,
+        ),
+        Action::Step | Action::Dash => ("dash", 1. - u.hold / 0.35),
+        Action::Land => (
+            "land",
+            1. - u.hold / (u.d.p(1).n("landing") + if u.hot { 0.38 } else { 0. }),
+        ),
+        Action::Main | Action::Sub => {
+            ("fire", 1. - u.hold / u.shot_recovery(u.act == Action::Sub))
+        }
+        Action::Skill => ("idle", 0.),
+        _ if u.protect > 0. => ("return", 1. - u.protect),
+        _ if u.guard => ("guard", 1.),
+        _ if fly => ("jump", ((5. - u.vy) / 11.).clamp(0., 1.)),
+        _ if u.vx.hypot(u.vz) > 0.1 => ("walk", 0.),
+        _ => ("idle", 0.),
+    };
+    let mut pose = crate::pose::battle(u, clip, t, alpha);
+    if u.act == Action::Skill {
+        if let Some(cast) = casts
+            .iter()
+            .rev()
+            .find(|c| c.owner == i && !c.interrupted)
+        {
+            pose = crate::pose::technique(cast, tick, alpha);
+        }
+    }
+    if let Some(hit) = u.reaction {
+        pose = recoil_pose(u, hit, alpha);
+    }
+    pose
+}
+
 fn recoil_pose(
     u: &mech_designer::sim::Bot,
     hit: mech_designer::sim::HitReaction,
@@ -212,6 +253,11 @@ pub fn draw(
         return;
     }
     let b = g.battle.as_ref().unwrap();
+    let replay = g.finish.as_ref().and_then(|shot| {
+        let moment = shot.replay_at(alpha)?;
+        let (frame, fraction) = shot.replay.sample(moment.offset)?;
+        Some((moment, frame, fraction))
+    });
     let focus = g.focus.min(b.bots.len() - 1);
     let a = &b.bots[focus];
     let target = &b.bots[a.target];
@@ -287,7 +333,11 @@ pub fn draw(
             break;
         }
     }
-    let cam = g.finish.as_ref().map_or_else(|| cam(cp, look, 52.), |shot| finish::camera(b, shot));
+    let cam = if let Some((moment, frame, fraction)) = replay {
+        finish::replay_camera(b.map, g.finish.as_ref().unwrap(), frame, fraction, moment)
+    } else {
+        g.finish.as_ref().map_or_else(|| cam(cp, look, 52.), |shot| finish::camera(b, shot))
+    };
     let cp = cam.position;
     crate::duel_stage::panorama(m.skies[b.map], cam, b.map);
     m.battle_light(Some(cp));
@@ -304,100 +354,80 @@ pub fn draw(
     m.scenery[b.map].draw();
     m.draws += 1;
     m.vertices += m.scenery[b.map].submitted_vertices();
-    for (i, u) in b.bots.iter().enumerate() {
-        if let Some(shot) = &g.finish {
-            let (subject, impact) = finish::subject(shot);
-            if i != subject && (!impact || !u.alive()) { continue; }
-            let y = if i == subject { finish::height(b, u, shot, impact) } else { u.y };
-            let floor = arena::floor(b.map, u.x, u.z, y);
-            crate::duel_stage::contact(u.x, floor, u.z, y - floor);
-            let pose = if i == subject { finish::pose(b, u, shot, impact) } else { Pose::default() };
-            m.optics(u.team != a.team, [0.; 4]);
-            m.mech(&u.d, u.x, y, u.z, u.yaw, pose, usize::from(i != subject));
-            continue;
-        }
-        if !u.alive() {
-            continue;
-        }
-        let x = mix(u.old[0], u.x);
-        let y = mix(u.old[1], u.y);
-        let z = mix(u.old[2], u.z);
-        let col = if u.team == 0 { 0x40cbbf } else { 0xfa795e };
-        let dist = (x - cp.x).hypot(z - cp.z);
-        let floor = arena::floor(b.map, x, z, y);
-        crate::duel_stage::contact(x, floor, z, y - floor);
-        unsafe {
-            if u.team == 0 {
-                r::DrawCircle3D(v(x, floor + 0.04, z), 0.43, v(1., 0., 0.), 90., color(col))
+    if let Some((moment, frame, fraction)) = replay {
+        let shot = g.finish.as_ref().unwrap();
+        let (owner, victim) = shot.impact.unwrap().pair.unwrap();
+        for (i, u) in frame.bots.iter().enumerate() {
+            if !u.alive() && i != victim { continue; }
+            let [x, y, z] = frame.position(i, fraction);
+            let floor = arena::floor(b.map, x, z, y);
+            crate::duel_stage::contact(x, floor, z, y - floor);
+            let pose = if i == victim && moment.offset >= 0. {
+                finish::down(moment.offset)
             } else {
-                for k in 0..3 {
-                    let a = k as f32 * 2.0944;
-                    let e = a + 2.0944;
-                    r::DrawLine3D(
-                        v(x + a.sin() * 0.51, floor + 0.04, z + a.cos() * 0.51),
-                        v(x + e.sin() * 0.51, floor + 0.04, z + e.cos() * 0.51),
-                        color(col),
-                    )
+                battle_pose(u, i, &frame.casts, frame.tick, floor, fraction)
+            };
+            m.optics(u.team != b.bots[owner].team, crate::combat_fx::awakening::armor(u, fraction));
+            m.mech(&u.d, x, y, z, u.yaw, pose, usize::from(i != owner && i != victim));
+        }
+        let (fx_frame, fx_alpha) = if (-1. ..0.).contains(&moment.offset) {
+            shot.replay.sample(-1.).unwrap()
+        } else {
+            (frame, fraction)
+        };
+        crate::combat_fx::replay(fx_frame, cam, fx_alpha + moment.offset.max(0.),
+            moment.offset >= 0., m.ink_fx, m.glow);
+    } else if let Some(shot) = &g.finish {
+        let u = &b.bots[shot.hero];
+        let y = finish::height(b, u, shot);
+        let floor = arena::floor(b.map, u.x, u.z, y);
+        crate::duel_stage::contact(u.x, floor, u.z, y - floor);
+        let pose = finish::pose(b, u, shot);
+        m.optics(u.team != a.team, [0.; 4]);
+        m.mech(&u.d, u.x, y, u.z, u.yaw, pose, 0);
+    } else {
+        for (i, u) in b.bots.iter().enumerate() {
+            if !u.alive() {
+                continue;
+            }
+            let x = mix(u.old[0], u.x);
+            let y = mix(u.old[1], u.y);
+            let z = mix(u.old[2], u.z);
+            let col = if u.team == 0 { 0x40cbbf } else { 0xfa795e };
+            let dist = (x - cp.x).hypot(z - cp.z);
+            let floor = arena::floor(b.map, x, z, y);
+            crate::duel_stage::contact(x, floor, z, y - floor);
+            unsafe {
+                if u.team == 0 {
+                    r::DrawCircle3D(v(x, floor + 0.04, z), 0.43, v(1., 0., 0.), 90., color(col))
+                } else {
+                    for k in 0..3 {
+                        let a = k as f32 * 2.0944;
+                        let e = a + 2.0944;
+                        r::DrawLine3D(
+                            v(x + a.sin() * 0.51, floor + 0.04, z + a.cos() * 0.51),
+                            v(x + e.sin() * 0.51, floor + 0.04, z + e.cos() * 0.51),
+                            color(col),
+                        )
+                    }
                 }
             }
-        }
-        let lod = if low {
-            0
-        } else if dist > 14. {
-            2
-        } else if dist > 7. {
-            1
-        } else {
-            0
-        };
-        let fly = u.y > floor + 0.12;
-        let (clip, t) = match u.act {
-            Action::Down => ("down", 1. - u.hold / 0.58),
-            Action::Melee => (
-                ["melee", "melee_return", "melee_finish"][u.melee_step as usize],
-                ((b.tick - u.melee_born) as f32 + alpha)
-                    / mech_designer::sim::MELEE[u.melee_step as usize].end as f32,
-            ),
-            Action::Step | Action::Dash => ("dash", 1. - u.hold / 0.35),
-            Action::Land => (
-                "land",
-                1. - u.hold / (u.d.p(1).n("landing") + if u.hot { 0.38 } else { 0. }),
-            ),
-            Action::Main | Action::Sub => {
-                ("fire", 1. - u.hold / u.shot_recovery(u.act == Action::Sub))
-            }
-            Action::Skill => ("idle", 0.),
-            _ if u.protect > 0. => ("return", 1. - u.protect),
-            _ if u.guard => ("guard", 1.),
-            _ if fly => ("jump", ((5. - u.vy) / 11.).clamp(0., 1.)),
-            _ if u.vx.hypot(u.vz) > 0.1 => ("walk", 0.),
-            _ => ("idle", 0.),
-        };
-        let mut pose = crate::pose::battle(u, clip, t, alpha);
-        if u.act == Action::Skill {
-            if let Some(cast) = b
-                .casts
-                .iter()
-                .rev()
-                .find(|c| c.owner == i && !c.interrupted)
-            {
-                pose = crate::pose::technique(cast, b.tick, alpha);
+            let lod = if low {
+                0
+            } else if dist > 14. {
+                2
+            } else if dist > 7. {
+                1
+            } else {
+                0
+            };
+            let pose = battle_pose(u, i, &b.casts, b.tick, floor, alpha);
+            m.optics(u.team != a.team, crate::combat_fx::awakening::armor(u, alpha));
+            m.mech(&u.d, x, y, z, u.yaw, pose, lod);
+            if i == a.target {
+                unsafe { r::DrawCircle3D(v(x, y + 1.20, z), 0.095, v(1., 0., 0.), 90., color(col)) }
             }
         }
-        if let Some(hit) = u.reaction {
-            pose = recoil_pose(u, hit, alpha);
-        }
-        m.optics(u.team != a.team, crate::combat_fx::awakening::armor(u, alpha));
-        m.mech(&u.d, x, y, z, u.yaw, pose, lod);
-        if i == a.target {
-            unsafe { r::DrawCircle3D(v(x, y + 1.20, z), 0.095, v(1., 0., 0.), 90., color(col)) }
-        }
-    }
-    if let Some(shot) = &g.finish {
-        if let Some(impact) = shot.impact.as_ref().filter(|_| shot.ticks < mech_designer::flow::IMPACT_SHOT_TICKS) {
-            crate::combat_fx::finish_impact(impact, cam, shot.ticks);
-        }
-    } else {
         crate::combat_fx::draw(b, cam, alpha, m.ink_fx, m.glow);
     }
     unsafe {

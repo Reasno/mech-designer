@@ -556,12 +556,12 @@ impl Ui {
                 }
             }
             Page::Finish => {
-                use mech_designer::{flow::{FINISH_TICKS, IMPACT_SHOT_TICKS}, sim::Outcome};
+                use mech_designer::{flow::replay::Angle, sim::Outcome};
                 let shot = g.finish.as_ref().unwrap();
                 let b = g.battle.as_ref().unwrap();
                 let subject = &b.bots[shot.hero];
-                let impact = shot.impact.is_some() && shot.ticks < IMPACT_SHOT_TICKS;
-                let (title, hue) = if impact {
+                let replay = shot.replay_at(0.);
+                let (title, hue) = if replay.is_some() {
                     ("终结一击", 0xffcb90)
                 } else {
                     match b.outcome.unwrap() {
@@ -575,17 +575,25 @@ impl Ui {
                     }
                 };
                 self.rect(0, 0, 640, 41, DEEP);
-                if shot.ticks == FINISH_TICKS {
+                if let Some(moment) = replay {
+                    let angle = match moment.angle {
+                        Angle::Side => "01 / 02   侧面",
+                        Angle::Close => "02 / 02   近景",
+                    };
+                    self.rect(18, 7, 135, 27, 0xffdfac);
+                    self.centered(85, 10, "慢动作回放", 2, 0x172e32);
+                    self.txt(497, 10, angle, 1, 0xffdfac);
+                } else if shot.ticks == shot.duration() {
                     self.rect(191, 5, 258, 31, 0xffdfac);
                     self.centered(320, 9, "按 START 查看结算", 3, 0x172e32);
                 }
                 self.rect(0, 422, 640, 58, DEEP);
                 self.rect(19, 438, 3, 25, hue);
                 self.txt(29, 433, title, 3, hue);
-                if !impact {
+                if replay.is_none() {
                     self.txt(144, 436, &subject.d.name, 2, 0xf6e7ca);
                 }
-                self.rect(0, 477, 640 * shot.ticks as i32 / FINISH_TICKS as i32, 3, hue);
+                self.rect(0, 477, 640 * shot.ticks as i32 / shot.duration() as i32, 3, hue);
             }
             Page::Fight | Page::Pause | Page::TrainingComplete => {
                 self.combat_hud(g);

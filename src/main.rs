@@ -121,6 +121,7 @@ impl App {
             burst: k.select,
         };
         let old = self.g.page;
+        let before_replay = self.g.finish.as_ref().and_then(|f| f.replay_at(0.));
         let prior_tick = self.g.battle.as_ref().map_or(0, |b| b.tick);
         self.g.event = 0;
         if self.bench.is_some() {
@@ -226,6 +227,13 @@ impl App {
             unsafe { r::UpdateMusicStream(m) }
         }
         if !self.sounds.is_empty() {
+            use mech_designer::flow::replay::Angle;
+            let after_replay = self.g.finish.as_ref().and_then(|f| f.replay_at(0.));
+            if before_replay.is_some_and(|m| m.angle == Angle::Close && m.offset < 0.)
+                && after_replay.is_some_and(|m| m.angle == Angle::Close && m.offset >= 0.)
+            {
+                unsafe { r::PlaySound(self.sounds[4]); }
+            }
             if old == Page::Fight && matches!(self.g.page, Page::Fight | Page::Finish) && self.bench.is_none() {
                 if let Some(b) = &self.g.battle {
                     for e in b
@@ -341,6 +349,14 @@ impl App {
             state["camera"] = serde_json::json!([self.g.view, self.g.pitch]);
             if let Some(shot) = &self.g.finish {
                 state["finish"] = serde_json::json!([shot.ticks, shot.hero, shot.impact.is_some() as u8]);
+                state["finishDuration"] = shot.duration().into();
+                if let Some(moment) = shot.replay_at(0.) {
+                    state["replay"] = serde_json::json!({
+                        "angle": if moment.angle == mech_designer::flow::replay::Angle::Side { 1 } else { 2 },
+                        "offset": moment.offset,
+                        "sourceTick": shot.replay.sample(moment.offset).map(|(f, _)| f.tick),
+                    });
+                }
             }
             if let Some(tutorial) = &self.g.tutorial {
                 state["lesson"] = tutorial.lesson.number().into();
@@ -525,7 +541,6 @@ fn main() {
             .find_map(|s| s.strip_prefix("--playtest-finish=")?.parse::<usize>().ok())
             .filter(|&i| i < 4)
     {
-        use mech_designer::sim::{Impact, ImpactKind, Outcome};
         g.mode = [MatchMode::Duel, MatchMode::Duo, MatchMode::Spectate, MatchMode::Duel][variant];
         g.map = 0;
         g.lineup[0] = mech_designer::parts::DB.presets[variant % 3].clone();
@@ -535,12 +550,29 @@ fn main() {
         g.start();
         let b = g.battle.as_mut().unwrap();
         let victim = b.bots.iter().position(|u| u.team == 1).unwrap();
-        b.bots[victim].hp = 0;
-        b.bank = [4180, 0];
-        b.outcome = Some(Outcome::Winner(0));
-        b.fx.push(Impact { pair: Some((0, victim)), p: b.bots[victim].pos(), dir: [0., 0., 1.],
-            kind: ImpactKind::Break, team: 0, born: b.tick, seed: 16 });
-        g.simulate(Cmd::default());
+        // Drive a real hit under deterministic conditions for visual regression.
+        b.spectate = false;
+        b.bots[0].x = 0.;
+        b.bots[0].z = -2.8;
+        b.bots[0].yaw = 0.;
+        b.bots[0].target = victim;
+        b.bots[victim].x = 0.;
+        b.bots[victim].z = 1.6;
+        b.bots[victim].yaw = std::f32::consts::PI;
+        for bot in &mut b.bots {
+            bot.old = [bot.x, bot.y, bot.z];
+        }
+        for _ in 0..30 {
+            g.simulate(Cmd::default());
+        }
+        let b = g.battle.as_mut().unwrap();
+        b.bank = [4180, 1];
+        b.bots[victim].hp = 1;
+        for _ in 0..120 {
+            g.simulate(Cmd { shoot: true, ..Cmd::default() });
+            if g.page == Page::Finish { break; }
+        }
+        g.battle.as_mut().unwrap().spectate = g.mode == MatchMode::Spectate;
         g.dirty = false;
     }
     if args.iter().any(|s| s == "--playtest")

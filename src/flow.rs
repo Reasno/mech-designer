@@ -5,6 +5,8 @@ use crate::{
     sim::{Battle, Cmd, Impact, ImpactKind, Outcome, score},
     tutorial::{self, Tutorial},
 };
+pub mod replay;
+use replay::{REPLAY_TICKS, Replay};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Desk,
@@ -149,6 +151,7 @@ pub struct Game {
     pub battle: Option<Battle>,
     pub focus: usize,
     pub finish: Option<Finish>,
+    replay: Replay,
     pub tutorial: Option<Tutorial>,
     pub dirty: bool,
     pub message: String,
@@ -169,17 +172,17 @@ pub struct Game {
     pub reward: Option<u8>,
 }
 
-pub const FINISH_TICKS: u32 = 126;
-pub const IMPACT_SHOT_TICKS: u32 = 24;
+pub const VICTORY_TICKS: u32 = 102;
 
 pub struct Finish {
     pub ticks: u32,
     pub hero: usize,
     pub impact: Option<Impact>,
+    pub replay: Replay,
 }
 
 impl Finish {
-    fn new(b: &Battle, focus: usize) -> Self {
+    fn new(b: &Battle, focus: usize, replay: Replay) -> Self {
         let winner = match b.outcome {
             Some(Outcome::Winner(team)) => Some(team),
             _ => None,
@@ -194,7 +197,20 @@ impl Finish {
                 .max_by(|&a, &c| b.bots[a].contribution.total_cmp(&b.bots[c].contribution)))
             .or_else(|| impact.and_then(|e| e.pair).map(|(_, victim)| victim))
             .unwrap_or(focus);
-        Self { ticks: 0, hero, impact }
+        Self { ticks: 0, hero, impact, replay }
+    }
+
+    pub fn duration(&self) -> u32 {
+        VICTORY_TICKS + if self.impact.is_some() { REPLAY_TICKS } else { 0 }
+    }
+
+    pub fn replay_at(&self, alpha: f32) -> Option<replay::Moment> {
+        (self.impact.is_some() && self.ticks < REPLAY_TICKS)
+            .then(|| replay::Moment::at(self.ticks as f32 + alpha))
+    }
+
+    pub fn pose_ticks(&self) -> f32 {
+        self.ticks.saturating_sub(if self.impact.is_some() { REPLAY_TICKS } else { 0 }) as f32
     }
 }
 impl Game {
@@ -216,6 +232,7 @@ impl Game {
             battle: None,
             focus: 0,
             finish: None,
+            replay: Replay::default(),
             tutorial: None,
             dirty: false,
             message: String::new(),
@@ -384,6 +401,7 @@ impl Game {
         self.go(Page::Fight);
     }
     pub fn start(&mut self) {
+        self.replay = Replay::default();
         if self.mode == MatchMode::Tutorial {
             let roster = std::array::from_fn(|i| DB.presets[i].clone());
             self.battle = Some(Battle::training(tutorial::MAP, roster, 73));
@@ -413,6 +431,7 @@ impl Game {
         let r: Vec<_> = slots.iter().map(|i| self.lineup[*i].clone()).collect();
         let mut battle = Battle::new(self.map, r, self.rng.next() as u64);
         battle.spectate = self.mode == MatchMode::Spectate;
+        self.replay.record(&battle);
         self.battle = Some(battle);
         self.focus = 0;
         self.reward = None;
@@ -422,7 +441,7 @@ impl Game {
     pub fn simulate(&mut self, c: Cmd) {
         if self.page == Page::Finish {
             let shot = self.finish.as_mut().expect("finish shot");
-            shot.ticks = (shot.ticks + 1).min(FINISH_TICKS);
+            shot.ticks = (shot.ticks + 1).min(shot.duration());
             return;
         }
         if self.page == Page::Fight {
@@ -433,6 +452,9 @@ impl Game {
                 return;
             }
             b.advance(Some(c));
+            if !b.drill && !b.training {
+                self.replay.record(b);
+            }
             if self.mode == MatchMode::Spectate {
                 let f = self.focus.min(b.bots.len() - 1);
                 if !b.bots[f].alive() {
@@ -462,7 +484,7 @@ impl Game {
                     self.reward = None;
                 }
                 if ranked || self.mode == MatchMode::Spectate {
-                    self.finish = Some(Finish::new(b, self.focus));
+                    self.finish = Some(Finish::new(b, self.focus, std::mem::take(&mut self.replay)));
                     let cue = self.event;
                     self.go(Page::Finish);
                     self.event = cue;
@@ -747,7 +769,7 @@ impl Game {
                 }
             }
             Page::Finish => {
-                if k.start && self.finish.as_ref().is_some_and(|shot| shot.ticks == FINISH_TICKS) {
+                if k.start && self.finish.as_ref().is_some_and(|shot| shot.ticks == shot.duration()) {
                     self.go(Page::Results);
                 }
             }
@@ -900,7 +922,7 @@ mod name_tests {
         b.bots[0].spent = 1500;
         g.simulate(Cmd::default());
         assert_eq!(g.page, Page::Finish);
-        for _ in 0..FINISH_TICKS {
+        for _ in 0..g.finish.as_ref().unwrap().duration() {
             g.simulate(Cmd::default());
         }
         g.input(Key { start: true, ..Key::default() });

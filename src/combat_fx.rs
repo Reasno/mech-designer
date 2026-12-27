@@ -1,5 +1,8 @@
 //! Short-lived ink, enamel and brass shapes. All timing comes from battle ticks.
-use mech_designer::sim::{Action, Battle, Cast, ImpactKind};
+use mech_designer::{
+    flow::replay::ReplayFrame,
+    sim::{Action, Battle, Bot, Cast, Impact, ImpactKind, Release, Shot, Trace},
+};
 use raylib_sys as r;
 use std::f32::consts::{PI, TAU};
 mod ordinary;
@@ -138,7 +141,7 @@ impl Brush {
             self.tri(tip, fold, body, if side < 0. { c } else { BR }, o);
         }
     }
-    fn cast(&mut self, c: &Cast, b: &Battle, f: f32) {
+    fn cast(&mut self, c: &Cast, b: &Visuals<'_>, f: f32) {
         let age = (c.age(b.tick) as f32 + f).max(0.);
         let warm = (age / c.delay as f32).clamp(0., 1.);
         let t = ((age - c.final_age() as f32) / c.linger() as f32).clamp(0., 1.);
@@ -424,24 +427,28 @@ impl Brush {
         }
     }
 }
-pub fn finish_impact(impact: &mech_designer::sim::Impact, cam: r::Camera3D, ticks: u32) {
-    let mut pen = Brush { eye: [cam.position.x, cam.position.y, cam.position.z], left: 512 };
-    unsafe {
-        r::rlDrawRenderBatchActive();
-        r::rlDisableDepthMask();
-        r::rlDisableBackfaceCulling();
-        r::rlBegin(4);
-    }
-    pen.contact_ink(impact, (ticks as f32 * 1.45 / impact.life() as f32).min(1.));
-    unsafe {
-        r::rlEnd();
-        r::rlDrawRenderBatchActive();
-        r::rlEnableBackfaceCulling();
-        r::rlEnableDepthMask();
-    }
+struct Visuals<'a> {
+    tick: u32,
+    bots: &'a [Bot],
+    casts: &'a [Cast],
+    fx: &'a [Impact],
+    releases: &'a [Release],
+    shots: &'a [Shot],
+    traces: &'a [Trace],
 }
 
 pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow: r::Texture2D) {
+    render(Visuals { tick: b.tick, bots: &b.bots, casts: &b.casts, fx: &b.fx,
+        releases: &b.releases, shots: &b.shots, traces: &b.traces }, cam, alpha, atlas, glow);
+}
+
+pub fn replay(b: &ReplayFrame, cam: r::Camera3D, alpha: f32, after: bool, atlas: r::Texture2D, glow: r::Texture2D) {
+    render(Visuals { tick: b.tick, bots: &b.bots, casts: &b.casts, fx: &b.fx,
+        releases: if after { &[] } else { &b.releases },
+        shots: if after { &[] } else { &b.shots }, traces: &b.traces }, cam, alpha, atlas, glow);
+}
+
+fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow: r::Texture2D) {
     let mut pen = Brush {
         eye: [cam.position.x, cam.position.y, cam.position.z],
         left: 6500,
@@ -452,27 +459,27 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
         r::rlDisableBackfaceCulling();
         r::rlBegin(4);
     }
-    for c in &b.casts {
-        pen.cast(c, b, alpha);
+    for c in b.casts {
+        pen.cast(c, &b, alpha);
     }
-    for bot in &b.bots {
-        awakening::geometry(&mut pen, bot, alpha);
+    for bot in b.bots {
+        awakening::geometry(&mut pen, bot, alpha.min(1.));
     }
-    for e in &b.fx {
+    for e in b.fx {
         let t = (((b.tick - e.born) as f32 + alpha) / e.life() as f32).clamp(0., 1.);
         pen.contact_ink(e, t);
     }
-    for e in &b.releases {
+    for e in b.releases {
         pen.release_ink(
             e,
             ((b.tick - e.born) as f32 + alpha) / 14.,
             b.bots[e.owner].team,
         );
     }
-    for s in &b.shots {
+    for s in b.shots {
         pen.projectile(s, alpha, b.tick, b.bots[s.owner].team);
     }
-    for e in &b.traces {
+    for e in b.traces {
         let t = (((b.tick - e.born) as f32 + alpha) / 9.).clamp(0., 1.);
         let c = ordinary::hue(e.kind, e.team);
         let width = if e.kind == 3 { 0.126 } else { 0.067 } * if e.alt { 1.18 } else { 1. };
@@ -489,7 +496,7 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
             pen.ribbon(a, h, w * 0.28, w * 0.35, IV, (1. - t) * 0.93);
         }
     }
-    for b in &b.bots {
+    for b in b.bots {
         if !b.alive() {
             continue;
         }
@@ -561,7 +568,7 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
             }
         }
     };
-    for c in &b.casts {
+    for c in b.casts {
         if c.interrupted {
             continue;
         }
@@ -696,12 +703,12 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
             );
         }
     };
-    for bot in &b.bots {
+    for bot in b.bots {
         if let Some((p, size, col, intensity)) = awakening::flash(bot, alpha) {
             halo(p, size, col, intensity);
         }
     }
-    for c in &b.casts {
+    for c in b.casts {
         if c.interrupted {
             continue;
         }
@@ -752,7 +759,7 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
             0.86,
         );
     }
-    for e in &b.releases {
+    for e in b.releases {
         let o = (1. - ((b.tick - e.born) as f32 + alpha) / 14.).max(0.);
         halo(
             e.p,

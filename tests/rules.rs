@@ -277,7 +277,13 @@ fn pause_results_and_rematch() {
     assert_eq!(g.page, Page::Finish);
     assert_eq!(g.finish.as_ref().and_then(|shot| shot.impact?.pair), Some((0, 2)));
     let final_tick = g.battle.as_ref().unwrap().tick;
-    for _ in 0..mech_designer::flow::FINISH_TICKS - 1 {
+    let shot = g.finish.as_ref().unwrap();
+    let (before, _) = shot.replay.sample(-2.).unwrap();
+    let (hit, _) = shot.replay.sample(0.).unwrap();
+    assert!(before.bots[2].hp > 0);
+    assert_eq!(hit.tick, final_tick);
+    assert_eq!(hit.bots[2].hp, 0);
+    for _ in 0..shot.duration() - 1 {
         g.input(Key { start: true, a: true, b: true, ..Key::default() });
         g.simulate(Cmd { shoot: true, melee: true, ..Cmd::default() });
         assert_eq!(g.page, Page::Finish);
@@ -380,7 +386,7 @@ fn s_rank_grants_and_persists_livery_in_flow() {
     b.bots[0].supports = 2;
     b.bots[0].spent = 1500;
     g.simulate(Cmd::default());
-    for _ in 0..mech_designer::flow::FINISH_TICKS {
+    for _ in 0..g.finish.as_ref().unwrap().duration() {
         g.simulate(Cmd::default());
     }
     g.input(Key { start: true, ..Key::default() });
@@ -400,7 +406,7 @@ fn lower_rank_does_not_grant_livery() {
     let b = g.battle.as_mut().unwrap();
     b.outcome = Some(Outcome::Winner(1));
     g.simulate(Cmd::default());
-    for _ in 0..mech_designer::flow::FINISH_TICKS {
+    for _ in 0..g.finish.as_ref().unwrap().duration() {
         g.simulate(Cmd::default());
     }
     g.input(Key { start: true, ..Key::default() });
