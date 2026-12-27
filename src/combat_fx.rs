@@ -541,12 +541,66 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
             pen.arc(add(p,[0.,-0.58,0.]),0.54,0.06,b.yaw,TAU,14,BR,0.85);
         }
         if b.root > 0. {
+            // Root: a bright golden containment cage — full base ring,
+            // rotating lock arcs and two elevated hoops.
             let foot = add(p, [0., -0.60, 0.]);
+            pen.arc(foot, 0.54, 0.055, b.phase, TAU, 22, 0xffc857, 1.0);
+            pen.arc(
+                add(p, [0., -0.20, 0.]),
+                0.47,
+                0.042,
+                b.phase * 1.3,
+                TAU * 0.7,
+                14,
+                0xffd98a,
+                0.95,
+            );
+            pen.arc(
+                add(p, [0., 0.28, 0.]),
+                0.41,
+                0.036,
+                -b.phase * 1.1,
+                TAU * 0.6,
+                12,
+                0xffc857,
+                0.85,
+            );
             for k in 0..4 {
-                pen.arc(foot, 0.46, 0.045, b.phase * 2. + k as f32 * PI * 0.5, 0.72, 6, 0xffc857, 0.9);
+                pen.arc(
+                    foot,
+                    0.47,
+                    0.05,
+                    b.phase * 2. + k as f32 * PI * 0.5,
+                    0.72,
+                    6,
+                    0xffe9b0,
+                    1.0,
+                );
             }
         } else if b.slow > 0. {
-            pen.arc(add(p, [0., -0.60, 0.]), 0.44, 0.035, b.phase, TAU * 0.82, 16, 0x62d8ff, 0.8);
+            // Slow: cyan twin rings and a counter-rotating frost band.
+            let foot = add(p, [0., -0.60, 0.]);
+            pen.arc(foot, 0.52, 0.048, b.phase, TAU, 22, 0x62d8ff, 0.95);
+            pen.arc(
+                foot,
+                0.34,
+                0.032,
+                -b.phase * 1.6,
+                TAU * 0.75,
+                16,
+                0xbfefff,
+                0.9,
+            );
+            pen.arc(
+                add(p, [0., 0.12, 0.]),
+                0.45,
+                0.03,
+                b.phase * 0.8,
+                TAU * 0.55,
+                14,
+                0x62d8ff,
+                0.7,
+            );
         }
         if b.parry_window() {
             pen.arc(add(p, [0., 0.10, 0.]), 0.72, 0.05, b.phase, TAU, 18, 0xfff0a8, 0.95);

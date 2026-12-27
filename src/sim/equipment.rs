@@ -32,6 +32,7 @@ pub(super) struct Equipment {
     pub ai_anchor: [f32; 2],
     pub ai_anchor_dist: f32,
     pub ai_anchor_tick: u32,
+    pub ai_side_tick: u32,
 }
 impl Bot {
     pub fn survey_lock(&self) -> bool {

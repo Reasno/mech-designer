@@ -198,14 +198,23 @@ impl Ui {
             0x53685f,
         );
         let left = (b.bank[0] - me.d.cost()).max(0);
+        let control_root = me.root > 0.;
+        let control_slow = !control_root && me.slow > 0.;
+        let control_label = if control_root {
+            format!("定身 {:.1}s", me.root)
+        } else if control_slow {
+            format!("减速 {:.1}s", me.slow)
+        } else {
+            String::new()
+        };
         let status = if me.act == Action::GuardBreak && me.alive() {
             "防御崩溃".to_string()
         } else if me.shield_counter_ready() {
             "持盾 X 顶开".to_string()
-        } else if me.root > 0. {
-            "定身".to_string()
-        } else if me.slow > 0. {
-            "减速".to_string()
+        } else if control_root {
+            control_label.clone()
+        } else if control_slow {
+            control_label.clone()
         } else if me.parry_window() {
             "弹反窗口".to_string()
         } else if me.act==Action::ShieldBash {
@@ -241,12 +250,30 @@ impl Ui {
         } else {
             "下次满耐久复活".to_string()
         };
+        if control_root || control_slow {
+            let (total, remain, col) = if control_root {
+                (me.root_total, me.root, 0xffc857)
+            } else {
+                (me.slow_total, me.slow, 0x62d8ff)
+            };
+            let frac = if total > 0. {
+                (remain / total).clamp(0., 1.)
+            } else {
+                1.
+            };
+            self.rect(17, 424, 155, 7, 0x22332f);
+            self.rect(17, 424, (155. * frac).round() as i32, 7, col);
+        }
         self.txt(
             20,
             447,
             &status,
             0,
-            if (!b.last_standing && !practice && !spectator && left == 0) || me.hot {
+            if control_root {
+                0xffc857
+            } else if control_slow {
+                0x62d8ff
+            } else if (!b.last_standing && !practice && !spectator && left == 0) || me.hot {
                 PEACH
             } else if me.counter > 0. {
                 COPPER

@@ -178,7 +178,9 @@ pub struct Bot {
     pub shield_t: f32,
     pub slow: f32,
     pub slow_factor: f32,
+    pub slow_total: f32,
     pub root: f32,
+    pub root_total: f32,
     pub overdrive: f32,
     pub shielding: Option<usize>,
     pub meter: f32,
@@ -262,7 +264,9 @@ impl Bot {
             shield_t: 0.,
             slow: 0.,
             slow_factor: 1.,
+            slow_total: 0.,
             root: 0.,
+            root_total: 0.,
             overdrive: 0.,
             shielding: None,
             meter: 0.,
@@ -330,11 +334,17 @@ impl Bot {
         if self.slow <= 0. || factor < self.slow_factor {
             self.slow_factor = factor;
         }
+        if duration > self.slow {
+            self.slow_total = duration;
+        }
         self.slow = self.slow.max(duration);
     }
     pub fn apply_root(&mut self, duration: f32) {
         if self.shield > 0. || duration <= 0. {
             return;
+        }
+        if duration > self.root {
+            self.root_total = duration;
         }
         self.root = self.root.max(duration);
     }
@@ -737,16 +747,19 @@ impl Battle {
             let low_fuel = b.fuel < tank * if b.d.parts[2] == 1 { 0.30 } else { 0.22 }
                 && !b.hot;
             let raging = b.burst_kind() == BurstKind::Raging;
+            let archetype = b.burst_kind();
             let base = b.d.parts[1];
 
             let e = &mut b.equipment;
             if e.ai_side == 0. {
                 e.ai_side = if i % 2 == 0 { 1. } else { -1. };
             }
-            // Stuck detection over the last six-tick decision interval.
+            // Stuck detection per tick. The threshold sits below the slowest
+            // chassis speed (3.4 u/s -> 0.057/tick) so tracked bases are not
+            // falsely marked stuck while still moving.
             let moved = (bx - e.ai_prev[0]).hypot(bz - e.ai_prev[1]);
             let wants_move = true;
-            if wants_move && moved < 0.10 && e.ai_mode != 4 {
+            if wants_move && moved < 0.045 && e.ai_mode != 4 {
                 e.ai_stuck = e.ai_stuck.saturating_add(1);
             } else {
                 e.ai_stuck = e.ai_stuck.saturating_sub(1);
@@ -803,31 +816,88 @@ impl Battle {
                 e.ai_anchor_tick = 0;
             }
 
+            // Periodically reverse orbit direction so the AI does not loop
+            // around the target forever in one predictable arc.
+            if mode == 1 {
+                if e.ai_side_tick == 0 {
+                    e.ai_side_tick = self.tick + 96 + (phase % 48);
+                } else if self.tick >= e.ai_side_tick {
+                    e.ai_side *= -1.;
+                    e.ai_side_tick = self.tick + 96 + (phase % 48);
+                }
+            } else {
+                e.ai_side_tick = 0;
+            }
             let side = e.ai_side;
+            let tangent = (-toward.1 * side, toward.0 * side);
+            // Incoming fire biases movement sideways to dodge instead of
+            // running straight through the shot line.
+            let incoming = self.shots.iter().any(|s| {
+                s.target == i
+                    && s.wait <= 0.
+                    && (s.p[0] - bx).hypot(s.p[2] - bz) < 3.
+            });
+            // Lateral share scales with chassis speed and archetype: fast
+            // mobility/shooting builds orbit, slow tracked bodies commit
+            // straighter so they still reach their engagement band.
+            let speed_ratio = (b.d.p(1).n("speed") / 6.2).clamp(0.62, 1.);
+            let lateral = if incoming {
+                0.55 * speed_ratio + 0.2
+            } else {
+                speed_ratio
+                    * match archetype {
+                        BurstKind::Mobility => 0.42,
+                        BurstKind::Shooting => 0.32,
+                        BurstKind::Raging => 0.20,
+                    }
+            };
             let mut world = match mode {
-                0 => toward,
-                2 => (-toward.0, -toward.1),
-                1 => (-toward.1 * side, toward.0 * side),
+                0 => norm(
+                    toward.0 * (1. - lateral * 0.6) + tangent.0 * lateral,
+                    toward.1 * (1. - lateral * 0.6) + tangent.1 * lateral,
+                ),
+                2 => norm(
+                    -toward.0 * 0.75 + tangent.0 * 0.5 * speed_ratio,
+                    -toward.1 * 0.75 + tangent.1 * 0.5 * speed_ratio,
+                ),
+                1 => {
+                    // Hold the weapon's engagement band: tangent orbit plus
+                    // radial correction toward the preferred mid-range.
+                    let mid = (lo + hi) * 0.5;
+                    let radial = ((d - mid) / (hi - lo).max(0.1)).clamp(-1., 1.) * 0.55;
+                    norm(
+                        tangent.0 + toward.0 * radial,
+                        tangent.1 + toward.1 * radial,
+                    )
+                }
                 4 => (-toward.0 * 0.7, -toward.1 * 0.7),
                 _ => {
-                    // Flank around cover, choosing a point with a clear path.
-                    let mut candidates: Vec<[f32; 2]> = Vec::new();
-                    let perp = (-toward.1 * side, toward.0 * side);
-                    candidates.push([tx + perp.0 * 3.4, tz + perp.1 * 3.4]);
-                    candidates.push([tx - perp.0 * 3.4, tz - perp.1 * 3.4]);
-                    if self.map == 1 {
-                        candidates.push([side * 8., if bx.abs() < 6. { bz } else { tz }]);
-                    }
-                    let mut chosen = None;
-                    for c in &candidates {
-                        let v = norm(c[0] - bx, c[1] - bz);
-                        let probe = [bx + v.0 * 1.8, bz + v.1 * 1.8];
-                        if arena::clear(map, [bx, by + 0.6, bz], [probe[0], by + 0.6, probe[1]]) {
-                            chosen = Some(v);
-                            break;
+                    // Cover-aware flank: search blocker corners and orbit
+                    // offsets for a waypoint whose whole path is clear.
+                    if let Some(p) =
+                        arena::flank_point(map, bx, bz, by, tx, tz, by, side)
+                    {
+                        norm(p[0] - bx, p[1] - bz)
+                    } else {
+                        // Fallback: commit to the side with a local probe.
+                        let perp = (-toward.1 * side, toward.0 * side);
+                        let mut candidates: Vec<[f32; 2]> = Vec::new();
+                        candidates.push([tx + perp.0 * 3.4, tz + perp.1 * 3.4]);
+                        candidates.push([tx - perp.0 * 3.4, tz - perp.1 * 3.4]);
+                        if self.map == 1 {
+                            candidates.push([side * 8., if bx.abs() < 6. { bz } else { tz }]);
                         }
+                        let mut chosen = None;
+                        for c in &candidates {
+                            let v = norm(c[0] - bx, c[1] - bz);
+                            let probe = [bx + v.0 * 1.8, bz + v.1 * 1.8];
+                            if arena::clear(map, [bx, by + 0.6, bz], [probe[0], by + 0.6, probe[1]]) {
+                                chosen = Some(v);
+                                break;
+                            }
+                        }
+                        chosen.unwrap_or(toward)
                     }
-                    chosen.unwrap_or(toward)
                 }
             };
             // Tracked bases commit to straight lines; reduce rapid circling.
@@ -1046,6 +1116,13 @@ impl Battle {
                 &mut b.counter,
             ] {
                 dec(v)
+            }
+            if b.slow <= 0. {
+                b.slow_total = 0.;
+                b.slow_factor = 1.;
+            }
+            if b.root <= 0. {
+                b.root_total = 0.;
             }
             if b.shield_t == 0. {
                 b.shield = 0.;
@@ -1446,7 +1523,9 @@ impl Battle {
         b.shield_t = 0.;
         b.slow = 0.;
         b.slow_factor = 1.;
+        b.slow_total = 0.;
         b.root = 0.;
+        b.root_total = 0.;
         b.equipment.guard_engaged = false;
         b.equipment.parry = 0.;
         b.shielding = None;
@@ -2035,6 +2114,34 @@ mod contact_tests {
                 assert!(starts[2] > 0 && starts[3] > 0);
             }
         }
+    }
+    #[test]
+    fn ai_flanks_cover_instead_of_staring_at_a_pillar() {
+        let roster = combat_builds();
+        let mut b = Battle::new(1, vec![roster[0].clone(), roster[1].clone()], 91);
+        // Opposite sides of the 2.8 x 2.75 central pillar on map 1.
+        b.bots[0].x = -7.5;
+        b.bots[0].z = 0.;
+        b.bots[1].x = -0.5;
+        b.bots[1].z = 0.;
+        let mut saw_los = false;
+        let mut min_d = f32::MAX;
+        for t in 0..1500 {
+            b.advance(None);
+            if b.outcome.is_some() {
+                break;
+            }
+            if t > 120 {
+                let a = b.bots[0].pos();
+                let c = b.bots[1].pos();
+                if arena::clear(1, a, c) {
+                    saw_los = true;
+                }
+                min_d = min_d.min((a[0] - c[0]).hypot(a[2] - c[2]));
+            }
+        }
+        assert!(saw_los, "both bots must flank the pillar and regain sight");
+        assert!(min_d < 9., "bots should close around the cover, got {min_d}");
     }
     #[test]
     fn spectator_camera_input_does_not_change_ai_combat() {
