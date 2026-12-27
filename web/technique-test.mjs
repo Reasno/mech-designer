@@ -20,11 +20,29 @@ try{
  await page.goto(url+'?playtest=1');await wait(()=>window.mechState?.page==='Desk');
  for(let i=0;i<4;i++)await tap('ArrowDown');await tap('Enter');await wait(()=>mechState.page==='Parts');
  const base=await page.evaluate(()=>mechState.visual);
+ const equipped=await page.evaluate(()=>mechState.equippedSkill);
  for(let i=0;i<6;i++){
     let id=await page.evaluate(()=>mechState.skill);
     while(id!==i){await tap('ArrowDown');id=await page.evaluate(()=>mechState.skill);}
-    const s=await page.evaluate(()=>mechState);assert.deepEqual(s.visual,base);assert.equal(s.vertices,25656);
-    if(i===2)await page.screenshot({path:path.join(out,'selection.png')});
+    const s=await page.evaluate(()=>mechState);assert.deepEqual(s.visual,base);assert(s.vertices>=25656);
+    await wait(()=>mechState.page==='Parts' && mechState.techniquePreview?.beats===0);
+    const clip={x:186,y:110,width:268,height:241};
+    const windup=await page.screenshot({clip});
+    await page.waitForFunction(id=>mechState.techniquePreview?.beats===(id===1?3:2),i);
+    const preview=await page.evaluate(()=>mechState);
+    assert.equal(preview.page,'Parts');
+    assert.equal(preview.equippedSkill,equipped);
+    assert.equal(preview.entries,0);
+    assert.equal(preview.known,0);
+    if(i===4)assert(preview.techniquePreview.shieldedAlly);
+    const release=await page.screenshot({clip,path:path.join(out,'preview-'+i+'.png')});
+    assert(!windup.equals(release),'preview should visibly change as the move plays');
+    if(i===2){
+        await page.screenshot({path:path.join(out,'selection.png')});
+        await tap('KeyC');
+        await wait(()=>mechState.page==='Parts' && mechState.techniquePreview?.tick<22);
+        await wait(()=>mechState.techniquePreview?.beats===2);
+    }
     await tap('KeyU');await wait(()=>mechState.page==='Fight' && mechState.ready);
     await page.evaluate(()=>{window.recorded=[];window.snapDuel=true});
     for(let attempt=0;attempt<4;attempt++){await tap('KeyC');if(await page.evaluate(()=>mechState.cooldown>0))break;}
@@ -58,5 +76,5 @@ try{
  const dir=path.join(out,'motion-match');await fs.mkdir(dir,{recursive:true});
  for(let i=0;i<match.length;i++)await fs.writeFile(path.join(dir,String(i).padStart(3,'0')+'.jpg'),Buffer.from(match[i].src.split(',')[1],'base64'));
  await fs.writeFile(path.join(dir,'timing.json'),JSON.stringify(match.map(({tick,cast})=>({tick,cast}))));
- assert.deepEqual(errors,[]);console.log('PASS: all six technique sequences in the trial; equipped flywheel completed in a scored match.');
+ assert.deepEqual(errors,[]);console.log('PASS: six inline previews, replay and no equip before A; six manual trials; equipped flywheel in a scored match.');
 }finally{await browser.close()}

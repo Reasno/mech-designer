@@ -1,9 +1,9 @@
 //! Short-lived ink, enamel and brass shapes. All timing comes from battle ticks.
-use mech_designer::parts::BurstKind;
 use mech_designer::sim::{Action, Battle, Cast, ImpactKind};
 use raylib_sys as r;
 use std::f32::consts::{PI, TAU};
 mod ordinary;
+pub(crate) mod awakening;
 type P = [f32; 3];
 const IV: u32 = 0xffedc9;
 const BR: u32 = 0xe0a166;
@@ -438,6 +438,9 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
     for c in &b.casts {
         pen.cast(c, b, alpha);
     }
+    for bot in &b.bots {
+        awakening::geometry(&mut pen, bot, alpha);
+    }
     for e in &b.fx {
         let t = (((b.tick - e.born) as f32 + alpha) / e.life() as f32).clamp(0., 1.);
         pen.contact_ink(e, t);
@@ -505,40 +508,6 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
                 18,
                 BR,
                 0.8,
-            );
-        }
-        if b.burst > 0. {
-            let kind = b.burst_kind();
-            let col = match kind {
-                BurstKind::Mobility => 0x7df0d2,
-                BurstKind::Shooting => BR,
-                BurstKind::Raging => 0xff7056,
-            };
-            let rot = b.phase * 2.2 + (6. - b.burst) * 1.7;
-            let sweep = match kind {
-                BurstKind::Mobility => PI * 1.8,
-                BurstKind::Shooting => PI * 1.2,
-                BurstKind::Raging => PI * 0.9,
-            };
-            pen.arc(
-                add(p, [0., -0.32, 0.]),
-                0.62,
-                0.045,
-                rot,
-                sweep,
-                20,
-                col,
-                0.72,
-            );
-            pen.arc(
-                add(p, [0., -0.30, 0.]),
-                0.46,
-                0.03,
-                -rot * 0.8,
-                PI * 1.4,
-                16,
-                IV,
-                0.5,
             );
         }
     }
@@ -710,6 +679,11 @@ pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow:
             );
         }
     };
+    for bot in &b.bots {
+        if let Some((p, size, col, intensity)) = awakening::flash(bot, alpha) {
+            halo(p, size, col, intensity);
+        }
+    }
     for c in &b.casts {
         if c.interrupted {
             continue;

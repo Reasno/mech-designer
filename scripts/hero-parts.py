@@ -75,7 +75,8 @@ def biped(i):
         barrel('Monocular optic',(0,-.094,.93),(0,-.102,.93),.022,lip,3,n=20)
         for s in (-1,1):pin('Temple',s,.074,-.008,.923,.032,width=.006)
     for s in (-1,1):
-        g='arm' if s<0 else 'root'
+        g='arm' if s<0 else 'elbowR'
+        upper='shoulderL' if s<0 else 'shoulderR'
         pin('Shoulder',s,.172,.006,.768,.051,width=.032)
         if bird:
             skin('Swept shoulder vane',[(s*.127,-.052,.748,.024,.009),(s*.147,-.043,.762,.064,.022),(s*.177,-.024,.782,.095,.037),(s*.215,-.006,.799,.106,.045),(s*.250,.013,.814,.100,.049),(s*.281,.028,.825,.079,.043),(s*.302,.041,.83,.049,.028),(s*.309,.05,.834,.025,.013)],0,n=20,axis=(s,0,0))
@@ -84,7 +85,7 @@ def biped(i):
             stack('Epaulet',[(s*.191,-.01,.725,.045,.061),(s*.191,-.007,.734,.057,.073),(s*.192,.004,.791,.059,.065),(s*.19,.009,.817,.046,.054),(s*.188,.008,.824,.032,.042)],p=.49)
             barrel('Shoulder slot',(s*.194,-.064,.791),(s*.194,-.070,.791),.026,lip,1,n=12,p=.4,aspect=.28)
         elbow=(s*.245,-.001,.632);wrist=(s*.292,-.050,.502)
-        barrel('Upper arm',(s*.202,0,.744),elbow,.037,armor,0,n=16)
+        barrel('Upper arm',(s*.202,0,.744),elbow,.037,armor,0,upper,n=16)
         pin('Elbow',s,.245,-.001,.631,.037,g,width=.032)
         barrel('Forearm cuff',elbow,wrist,.061 if bird else .045,armor,0,g,n=20,p=.86)
         barrel('Wrist',wrist,(s*.299,-.056,.481),.027,lip,1,g,12)
@@ -101,11 +102,13 @@ def legs(i):
         barrel('Femoral frame',Vector(hip).lerp(Vector(knee),.15),knee,.045,armor,1,g,n=16)
         barrel('Thigh fairing',(hip[0],-.026,.45),(knee[0],knee[1]-.025,knee[2]+.034),.046,armor,0,g,n=20,p=.67,aspect=.7)
         pin('Patellar hinge',s,abs(knee[0]),knee[1],knee[2],.041,g,width=.039)
+        g='knee'+g[-1]
         if bird:
             barrel('Reversed tibia',knee,hock,.040,armor,1,g,p=.65,aspect=.79)
             pin('Hock',s,.163,.081,.193,.029,g,width=.026)
             barrel('Rear spur',hock,(s*.168,.128,.273),.024,[(0,.78),(.22,1),(.76,.46),(1,.1)],1,g,10,aspect=.65)
             barrel('Tarsus',hock,ankle,.026,lip,1,g,p=.52)
+            g='foot'+g[-1]
             for j in (-1,0,1,2):
                 y=.105 if j==2 else -.14+abs(j)*.03
                 dx=0 if j==2 else j*.059
@@ -114,6 +117,7 @@ def legs(i):
                 barrel('Claw',b,c,.018,[(0,.7),(.18,1),(.68,.62),(1,.08)],1,g,10,aspect=.7)
         else:
             barrel('Calf shell',(knee[0],.004,.25),(ankle[0],.016,.097),.045,[(0,.81),(.13,1),(.68,.84),(1,1.03)],0,g,20,.68)
+            g='foot'+g[-1]
             stack('Ankle gaiter',[(ankle[0],0,.052,.056,.071),(ankle[0],0,.067,.062,.071),(ankle[0],.003,.102,.052,.056),(ankle[0],.008,.114,.043,.048)],0,g,p=.54)
             for z,h,w,d,m in [(.012,.017,.057,.099,1),(.025,.051,.054,.095,0)]:
                 stack('Sole' if m else 'Toe box',[(ankle[0],-.035,z-h*.25,w*.92,d*.95),(ankle[0],-.035,z,w,d),(ankle[0],-.029,z+h*.52,w*.94,d*.90),(ankle[0],-.01,z+h,w*.7,d*.62)],m,g,16,.40)
@@ -136,12 +140,14 @@ def bastion():
     stack('Chin seam',[(0,-.192,.474,.073,.016),(0,-.203,.485,.093,.025),(0,-.200,.492,.090,.024)],1,n=12,p=.45)
     for s in (-1,1):
         # Recessed diagonal joint between the nose shell and lower side armour.
+        upper='shoulderL' if s<0 else 'shoulderR'
+        lower='arm' if s<0 else 'elbowR'
         rail=[(s*.080,-.219,.482,.004,.003),(s*.101,-.211,.487,.006,.004),(s*.148,-.172,.513,.006,.004),(s*.177,-.103,.550,.003,.002)]
         skin('Chine reveal',rail,1,n=8)
         pin('Boom trunnion',s,.173,-.044,.60,.056,width=.030)
-        barrel('Shoulder boom',(s*.205,-.046,.608),(s*.282,.005,.688),.040,lip,0,n=16,p=.40,aspect=.70)
-        pin('Elevator pivot',s,.278,.005,.687,.030,width=.025)
-        barrel('Elevator',(s*.280,.005,.692),(s*.305,-.024,.742),.024,lip,1)
+        barrel('Shoulder boom',(s*.205,-.046,.608),(s*.282,.005,.688),.040,lip,0,upper,n=16,p=.40,aspect=.70)
+        pin('Elevator pivot',s,.278,.005,.687,.030,upper,width=.025)
+        barrel('Elevator',(s*.280,.005,.692),(s*.305,-.024,.742),.024,lip,1,lower)
         for j in range(3):
             stack('Deck louvre',[(s*(.078+j*.019),.062,.748,.006,.047),(s*(.078+j*.019),.062,.765,.007,.046)],1,n=8,p=.36)
         barrel('Rear clasp',(s*.124,.165,.499),(s*.124,.173,.459),.015,lip,2,n=10,p=.48)
@@ -177,27 +183,50 @@ def tracks():
         for y in (-.097,.097):pin('Guard fixing',s,.236,y,.208,.009,g,width=.003)
         shell('Axle bridge',s*.076,0,.239,.16,.23,.13,1,g)
 
+def beam_cannon():
+    g='arm';x=-.363;h=.566
+    shell('Forearm mount',-.317,-.058,.557,.103,.181,.084,1,g)
+    skin('Cast receiver',[(x,.096,h,.039,.044),(x,.069,h,.065,.069),
+         (x,-.072,h,.074,.077),(x,-.178,h,.065,.065),(x,-.248,h,.041,.046)],0,g,8,.37,False,(0,-1,0))
+    shell('Receiver spine',x,-.024,.639,.089,.198,.044,2,g,taper=.72)
+    skin('Emitter body',[(x,-.13,h,.050,.051),(x,-.197,h,.063,.057),
+         (x,-.328,h,.063,.057),(x,-.369,h,.074,.068)],1,g,8,.48,False,(0,-1,0))
+    for side in (-1,1):
+        sx=x+side*.064
+        skin('Side shroud',[(sx,-.109,h+.009,.017,.038),(sx,-.15,h+.006,.029,.051),
+             (sx,-.286,h,.022,.039),(sx,-.371,h,.013,.024)],0,g,8,.40,False,(0,-1,0))
+    # The face has a broad polygonal opening and a stepped recess.
+    outline=[(-.67,1.),(.67,1.),(1.,.62),(1.,-.62),(.67,-1.),(-.67,-1.),(-1.,-.62),(-1.,.62)]
+    rings=[(-.337,.058,.056),(-.369,.080,.072),(-.423,.080,.072),(-.445,.069,.063),
+           (-.445,.051,.043),(-.401,.041,.033),(-.377,.037,.030)]
+    vertices=[(x+w*u,y,h+k*v) for y,w,k in rings for u,v in outline]
+    faces=[tuple(reversed(range(8)))]+[(j*8+k,j*8+(k+1)%8,(j+1)*8+(k+1)%8,(j+1)*8+k)
+          for j in range(len(rings)-1) for k in range(8)]
+    collar=mesh('Recessed field collar',vertices,[tuple(reversed(f)) for f in faces],1,g)
+    collar.data.materials.append(mats[2])
+    uv=collar.data.uv_layers.active.data
+    for face in list(collar.data.polygons)[17:33]:
+        face.material_index=1
+        for j in face.loop_indices:
+            u,v=uv[j].uv;uv[j].uv=(u-.5,v-.5)
+    tube('Focus lens',(x,-.371,h),(x,-.386,h),.030,.034,3,g,8)
+
 def equipment(slot,i):
     if slot==3 and i==3:
-        a=(-.257,-.044,.796);b=(-.372,-.119,.357)
-        barrel('Rule mounting rail',a,(a[0]-.009,a[1]-.017,a[2]-.07),.025,lip,1,'arm')
-        skin('Graduated straightedge',[(*a,.022,.009),(*Vector(a).lerp(Vector(b),.016),.024,.010),(*Vector(a).lerp(Vector(b),.99),.024,.009),(*b,.022,.007)],2,'arm',12,.25)
-        for j in range(31):
-            x,y,z=Vector(a).lerp(Vector(b),.06+j*.029);w=.021 if j%5==0 else .011
-            tube('Graduation',(x-.019,y-.011,z),(x-.019+w,y-.011,z),.0015,.0015,1,'arm',4)
+        beam_cannon()
     elif slot==3 and i==2:
         barrel('Wrist disc',(-.295,-.059,.559),(-.323,-.078,.572),.041,lip,2,'arm',24)
         barrel('Disc bezel',(-.320,-.076,.571),(-.328,-.082,.575),.032,lip,2,'arm',20)
     elif slot==4 and i==1:
         skin('Canopy shoulder tip',[(.247,.013,.814,.101,.050),(.263,.020,.820,.095,.047),(.282,.029,.827,.080,.044),(.303,.042,.832,.049,.028),(.312,.051,.835,.024,.013)],3,n=20,axis=(1,0,0))
     elif slot==4 and i==2:
-        barrel('Oval buckler',(.252,0,.593),(.296,0,.592),.075,[(0,.83),(.27,1),(.70,.94),(1,.63)],0,n=24,aspect=1.22)
+        barrel('Oval buckler',(.252,0,.593),(.296,0,.592),.075,[(0,.83),(.27,1),(.70,.94),(1,.63)],0,'elbowR',n=24,aspect=1.22)
     elif slot==3 and i==5:
-        barrel('Cluster pod',(-.304,.03,.765),(-.304,-.084,.774),.076,lip,0,'arm',20,.33,.72)
-        barrel('Perforated fascia',(-.304,-.082,.774),(-.304,-.091,.775),.067,lip,1,'arm',16,.35,.72)
+        barrel('Cluster pod',(-.304,.03,.765),(-.304,-.084,.774),.076,lip,0,'pod',20,.33,.72)
+        barrel('Perforated fascia',(-.304,-.082,.774),(-.304,-.091,.775),.067,lip,1,'pod',16,.35,.72)
         for dx,dz in [(-1,-1),(0,-1),(1,-1),(-.5,0),(.5,0),(-1,1),(0,1),(1,1)]:
             x=-.304+dx*.040;z=.775+dz*.029
-            barrel('Cluster lens',(x,-.092,z),(x,-.098,z),.009,lip,3,'arm',12)
+            barrel('Cluster lens',(x,-.092,z),(x,-.098,z),.009,lip,3,'pod',12)
     else:
         barrel('Pan camera',(.303,.043,.762),(.303,-.072,.801),.045,lip,0,n=20,p=.58)
         barrel('Camera recess',(.303,-.071,.801),(.303,-.078,.803),.035,lip,1,p=.58)

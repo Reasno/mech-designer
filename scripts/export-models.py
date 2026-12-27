@@ -8,6 +8,8 @@ assets=R/'assets'; root=assets/'blender'; previews=R/'art'/('painted' if PAINT e
 for p in [root,previews,assets/'models',assets/'arenas']:p.mkdir(parents=True,exist_ok=True)
 presets=json.loads((assets/'data/parts.json').read_text())['presets']
 keys=['core','base','drive','arm','kit']; maps=['cutting-mat','paper-harbor','orbital-stand']
+groups_order=['root','legL','legR','arm','shoulderL','shoulderR','elbowR','kneeL','kneeR','footL','footR','pod']
+joints=json.loads((assets/'data/joints.json').read_text())
 palette=[(.80,.77,.65),(.095,.12,.15),(.63,.33,.18),(.14,.73,.70)]
 def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True);bpy.context.preferences.filepaths.save_version=0
@@ -25,7 +27,6 @@ def matset(atlas):
 def col(name):
     return bpy.data.collections.new(name)
 def mesh(name,v,f,m=0,bone='root'):
-    if name in ('sleeve','glove') and sum(p[0] for p in v)<0:bone='arm'
     me=bpy.data.meshes.new(name);me.from_pydata(v,[],f);me.update()
     ob=bpy.data.objects.new(name,me);cur.objects.link(ob);me.materials.append(mats[m]);ob['group']=bone;ob['pigment']=m
     uv=me.uv_layers.new(name='Atlas')
@@ -61,11 +62,13 @@ def parts(slot,i):
         shell('lens',0,-.139,.934,.107,.012,.026,3)
         for side in (-1,1):
             x=side*.28
+            upper='shoulderL' if side<0 else 'shoulderR'
+            lower='arm' if side<0 else 'elbowR'
             shell('shoulder',x,.008,.793,.145+i*.011,.20,.131,0,lean=.025 if i%2 else -.03)
             tube('hinge',(side*.18,0,.77),(x,0,.77),.065,.066,2)
-            tube('upper',(x,0,.75),(x*1.11,-.015,.64),.049,.041,1)
-            shell('sleeve',x*1.11,-.035,.62,.104,.115,.14,0)
-            shell('glove',x*1.11,-.055,.54,.082,.096,.062,1)
+            tube('upper',(x,0,.75),(x*1.11,-.015,.64),.049,.041,1,upper)
+            shell('sleeve',x*1.11,-.035,.62,.104,.115,.14,0,lower)
+            shell('glove',x*1.11,-.055,.54,.082,.096,.062,1,lower)
         if i in (0,1):
             for s in (-1,1):tube('swept-fin',(s*.19,.01,.80),(s*(.27+i*.03),.10,.89),.055,.008,0)
         if i in (3,4,5):shell('raised-keel',0,.112,.78,.14,.13,.24+i*.017,2)
@@ -83,13 +86,14 @@ def parts(slot,i):
                     shell('hover',x*1.64,y,.169,.19,.24,.14,0,g);shell('field',x*1.64,y,.106,.15,.19,.034,3,g)
                 continue
             knee=(x*1.13, -.135 if i==3 else -.042,.325);heel=(x*1.17,.095 if i==3 else .018,.099)
+            shin='knee'+g[-1];foot='foot'+g[-1]
             tube('thigh',(x,0,.49),knee,.059,.052,1,g)
             shell('thigh-shell',x*1.06,knee[1]/2,.405,.115,.13,.14,0,g)
-            tube('shin',knee,heel,.050,.034,1,g)
-            if i!=3:shell('greave',x*1.16,-.013,.215,.102+(i==2)*.038,.145,.20,0,g)
+            tube('shin',knee,heel,.050,.034,1,shin)
+            if i!=3:shell('greave',x*1.16,-.013,.215,.102+(i==2)*.038,.145,.20,0,shin)
             tube('knee-pin',(x*1.13-.049,knee[1],.325),(x*1.13+.049,knee[1],.325),.043,.043,2,g)
-            shell('foot',x*1.17,-.045,.061,.15,.30 if i==0 else .235,.092,0,g)
-            if i==1:tube('wheel',(x-.065,-.035,.058),(x+.065,-.035,.058),.058,.058,1,g)
+            shell('foot',x*1.17,-.045,.061,.15,.30 if i==0 else .235,.092,0,foot)
+            if i==1:tube('wheel',(x-.065,-.035,.058),(x+.065,-.035,.058),.058,.058,1,foot)
             if i==3:
                 for a in (-1,1):tube('toe',(x*1.17,0,.075),(x*1.17+a*.063,-.20,.022),.037,.009,1,g)
     elif slot==2:
@@ -186,27 +190,50 @@ def camera_setup(pivot,span):
     sc.render.resolution_x=640;sc.render.resolution_y=480;sc.render.resolution_percentage=100
 def render(name):
     bpy.context.scene.render.filepath=str(previews/(name+'.png'));bpy.ops.render.render(write_still=True)
+def save_source(filename):
+    if PAINT:
+        bpy.ops.file.pack_all()
+        for image in bpy.data.images:
+            if image.source!='FILE':continue
+            image.filepath='//../textures/'+Path(image.filepath).name
+            for packed in image.packed_files:
+                packed.filepath=image.filepath
+    bpy.context.scene.render.filepath='//'
+    bpy.ops.wm.save_as_mainfile(filepath=str(root/filename),relative_remap=False)
 def visual_parts(config):
     p=config['parts'];return [*p[:4],[1,0,2,3,5,4][p[0]]]
 def rig_sample(cols,config,index):
     rigdata=bpy.data.armatures.new('Joints.'+config['name']);rig=bpy.data.objects.new('ARM_'+config['name'],rigdata);bpy.context.scene.collection.objects.link(rig)
     bpy.context.view_layer.objects.active=rig;rig.select_set(True);bpy.ops.object.mode_set(mode='EDIT')
-    for key,x,z in [('root',0,.48),('legL',-.127,.48),('legR',.127,.48),('arm',-.316,.62)]:
-        bone=rigdata.edit_bones.new(key);bone.head=(x,0,z);bone.tail=(x,0,z+.12)
-        if key!='root':bone.parent=rigdata.edit_bones['root']
+    core,base,*_=visual_parts(config);drop=-.12 if base==4 else 0
+    def bone(key,p,parent=None):
+        b=rigdata.edit_bones.new(key);b.head=p;b.tail=(p[0],p[1],p[2]+.12)
+        if parent:b.parent=rigdata.edit_bones[parent]
+    bone('root',(0,0,.48))
+    bone('torso',(0,0,.48+drop),'root')
+    bone('pod',(-.304,.03,.765+drop),'torso')
+    for s,suffix in [(-1,'L'),(1,'R')]:
+        (x,y,z),(a,b,c)=joints['cores'][core]
+        bone('shoulder'+suffix,(s*x,y,z+drop),'torso')
+        bone('arm' if s<0 else 'elbowR',(s*a,b,c+drop),'shoulder'+suffix)
+        points=[(s*x,y+(s*.056*max(0,1-z/.46) if base==3 else 0),z) for x,y,z in joints['bases'][base]]
+        bone('leg'+suffix,points[0],'root')
+        bone('knee'+suffix,points[1],'leg'+suffix)
+        bone('foot'+suffix,points[2],'knee'+suffix)
     bpy.ops.object.mode_set(mode='OBJECT');rig.location.x=(index-1)*1.26
     for s,n in enumerate(visual_parts(config)):
         for original in cols[s*6+n].objects:
             copy=original.copy();bpy.context.scene.collection.objects.link(copy);copy.parent=rig
             if config['parts'][1]==4 and s!=1:copy.location.z=-.12
-            group=copy.vertex_groups.new(name=copy['group']);group.add(list(range(len(copy.data.vertices))),1.,'REPLACE')
+            group=copy.vertex_groups.new(name='torso' if copy['group']=='root' else copy['group']);group.add(list(range(len(copy.data.vertices))),1.,'REPLACE')
             bind=copy.modifiers.new('Rigid joints','ARMATURE');bind.object=rig
     clips=json.loads((assets/'data/motion.json').read_text());rig.animation_data_create()
     for clip,frames in clips.items():
         action=bpy.data.actions.new(config['name']+' / '+clip);action.use_fake_user=True;rig.animation_data.action=action
         for t,rootangle,lift,left,right,arm in frames:
-            for k,a in [('root',rootangle),('legL',left),('legR',right),('arm',arm)]:
-                pb=rig.pose.bones[k];pb.rotation_mode='XYZ';pb.rotation_euler.x=a if not(k.startswith('leg') and config['parts'][1]>=4) else 0
+            angles=[('torso',rootangle),('legL',left),('legR',right),('shoulderL',arm*.7),('arm',arm*.3),('shoulderR',-arm*.35),('elbowR',min(0,arm*.25)),('kneeL',max(0,-left)*.8),('kneeR',max(0,-right)*.8),('footL',-left*.4),('footR',-right*.4),('pod',arm*.12)]
+            for k,a in angles:
+                pb=rig.pose.bones[k];pb.rotation_mode='XYZ';pb.rotation_euler.x=a if base<4 or not k.startswith(('leg','knee','foot')) else 0
                 pb.keyframe_insert(data_path='rotation_euler',frame=1+round(t*60),group=k)
             pb=rig.pose.bones['root'];pb.location.y=lift;pb.keyframe_insert(data_path='location',frame=1+round(t*60),group='root')
     rig.animation_data.action=bpy.data.actions[config['name']+' / idle'];bpy.context.scene.frame_set(1)
@@ -226,7 +253,7 @@ def export(collections,filename):
                     x,y,z=me.vertices[vi].co;u,v=uv[li].uv;g.extend(struct.pack('<5fB',x,z,-y,u,1-v,round(light*255)))
         buf.extend(struct.pack('B',len(groups)))
         for name,bb in groups.items():
-            buf.extend(struct.pack('<BI',['root','legL','legR','arm'].index(name),len(bb)//21));buf.extend(bb)
+            buf.extend(struct.pack('<BI',groups_order.index(name),len(bb)//21));buf.extend(bb)
     filename.write_bytes(buf)
 if sys.argv[-1]=='lod':
     bpy.ops.wm.open_mainfile(filepath=str(root/'mechs.blend'))
@@ -237,7 +264,7 @@ if sys.argv[-1]=='lod':
                 src=bpy.data.collections['COL_'+s+str(i)];dest=col('LOD'+str(level)+'_'+s+str(i));cols.append(dest)
                 work=col('TEMP');bpy.context.scene.collection.children.link(work)
                 objects=list(src.objects)
-                tiny=('Graduation','Guard fixing','Finger knuckle','Curled fingertip','Opposing thumb','Shoulder slot','Cooling slot','Rear clasp','Deck louvre')
+                tiny=('Guard fixing','Finger knuckle','Curled fingertip','Opposing thumb','Shoulder slot','Cooling slot','Rear clasp','Deck louvre')
                 objects=[o for o in objects if not o.name.startswith(tiny)]
                 if level==2:objects=[o for o in objects if not o.name.startswith(('Tread shoe','Wheel rim','Disc bezel','Cluster lens','Ankle pivot cap','Hock cap','Temple cap'))]
                 elif s=='base' and i==4:
@@ -288,8 +315,8 @@ if '--arenas' not in sys.argv:
         sc.camera.data.ortho_scale=1.11 if i!=2 else .91
         view([(-1.65,-4,.70),(-.95,-4,.52),(2.35,-4,1.22)][i])
         obs=[instance(cols[s*6+n],(0,0,-.12 if q['parts'][1]==4 and s!=1 else 0)) for s,n in enumerate(visual_parts(q))]
-        render(['paper-swallow','copper-rule','little-bastion'][i])
-        if not PAINT:
+        if '--skip-stills' not in sys.argv:render(['paper-swallow','copper-rule','little-bastion'][i])
+        if not PAINT and '--skip-stills' not in sys.argv:
             for direction,tag in [((-4,0,.32),'side'),((1.2,4,.78),'rear')]:
                 view(direction)
                 render(['paper-swallow','copper-rule','little-bastion'][i]+'-'+tag)
@@ -304,8 +331,7 @@ if '--arenas' not in sys.argv:
                 space=area.spaces.active;space.region_3d.view_distance=3.95;space.region_3d.view_location=(0,0,.49)
                 space.region_3d.view_rotation=sc.camera.rotation_euler.to_quaternion();space.region_3d.view_perspective='ORTHO'
                 space.overlay.show_overlays=False;space.shading.color_type='MATERIAL';space.shading.show_cavity=True;space.shading.cavity_type='WORLD'
-    if PAINT:bpy.ops.file.pack_all()
-    bpy.ops.wm.save_as_mainfile(filepath=str(root/('mechs.blend' if PAINT else 'mechs-white.blend')))
+    save_source('mechs.blend' if PAINT else 'mechs-white.blend')
     if PAINT:export(cols,assets/'models'/'parts.bin')
     if '--mechs' in sys.argv:sys.exit(0)
 reset();cols=[];allrows=[];camera_setup((0,0,.5),34.5)
@@ -315,6 +341,6 @@ for i,name in enumerate(maps):
     cols.append(cur);ob=instance(cur,(0,0,0));render(name);bpy.data.objects.remove(ob,do_unlink=True)
 for i,c in enumerate(cols):instance(c,((i-1)*30,0,0))
 bpy.context.scene.camera.data.ortho_scale=100
-if PAINT:bpy.ops.file.pack_all()
-bpy.ops.wm.save_as_mainfile(filepath=str(root/('arenas.blend' if PAINT else 'arenas-white.blend')));export(cols,assets/'models'/'arenas.bin')
+save_source('arenas.blend' if PAINT else 'arenas-white.blend')
+export(cols,assets/'models'/'arenas.bin')
 (assets/'arenas'/'layout.json').write_text(json.dumps(allrows,separators=(',',':')))

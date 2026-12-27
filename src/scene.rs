@@ -1,8 +1,9 @@
 use crate::model::{Models, color, v};
+use crate::pose::Pose;
 use mech_designer::{
     arena,
     flow::{Game, Page},
-    sim::{Action, DT, ImpactKind},
+    sim::{Action, Battle, DT, ImpactKind},
 };
 use raylib_sys as r;
 fn cam(p: r::Vector3, t: r::Vector3, f: f32) -> r::Camera3D {
@@ -18,7 +19,95 @@ fn point(cam: r::Camera3D, p: r::Vector3) -> (i32, i32) {
     let q = unsafe { r::GetWorldToScreen(p, cam) };
     (q.x as i32, q.y as i32)
 }
-pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool, bench_turn: f32) {
+fn technique_preview(b: &Battle, m: &mut Models) {
+    let w = unsafe { r::GetScreenWidth() } as f32;
+    let h = unsafe { r::GetScreenHeight() } as f32;
+    let s = (w / 640.).min(h / 480.);
+    let left = (w * 0.5 - 134. * s).round() as i32;
+    let top = (h * 0.5 - 130. * s).round() as i32;
+    let width = (268. * s).round() as i32;
+    let height = (241. * s).round() as i32;
+    let mut cam = cam(v(-7., 3.65, 3.25), v(0., 0.93, 0.), 7.0 * h / (480. * s));
+    cam.projection = r::CameraProjection::CAMERA_ORTHOGRAPHIC as i32;
+    m.battle_light(Some(cam.position));
+    unsafe {
+        r::DrawRectangle(left, top, width, height, color(0x142e34));
+        r::BeginScissorMode(left, top, width, height);
+        r::BeginMode3D(cam);
+        r::BeginShaderMode(m.scene_shader);
+        for i in -5..=5 {
+            let p = i as f32 * 0.5;
+            r::DrawLine3D(v(p, -0.02, -3.), v(p, -0.02, 3.), color(0x3b585a));
+            r::DrawLine3D(v(-2.5, -0.02, p), v(2.5, -0.02, p), color(0x3b585a));
+        }
+    }
+    for (i, u) in b.bots.iter().enumerate() {
+        if !u.alive() {
+            continue;
+        }
+        crate::duel_stage::contact(u.x, 0., u.z, u.y);
+        let tint = if u.team == 0 { 0x63b7a9 } else { 0xc78f72 };
+        unsafe {
+            r::DrawCircle3D(v(u.x, 0.018, u.z), 0.51, v(1., 0., 0.), 90., color(tint));
+        }
+        let pose = if let Some(hit) = u.reaction {
+            recoil_pose(u, hit, 0.)
+        } else if u.act == Action::Skill && i == 0 {
+            b.casts
+                .first()
+                .map_or_else(Pose::default, |c| crate::pose::technique(c, b.tick, 0.))
+        } else {
+            Pose::default()
+        };
+        m.optics(u.team != 0, [0.; 4]);
+        m.mech(
+            &u.d,
+            u.x,
+            u.y + 0.013,
+            u.z,
+            u.yaw,
+            pose,
+            usize::from(i != 0),
+        );
+    }
+    crate::combat_fx::draw(b, cam, 0., m.ink_fx, m.glow);
+    unsafe {
+        r::EndShaderMode();
+        r::EndMode3D();
+        r::EndScissorMode();
+    }
+}
+
+fn recoil_pose(
+    u: &mech_designer::sim::Bot,
+    hit: mech_designer::sim::HitReaction,
+    alpha: f32,
+) -> Pose {
+    let facing = hit.direction[0] * u.yaw.sin() + hit.direction[1] * u.yaw.cos();
+    let lean = if facing > 0.25 { 1. } else { -1. };
+    let remaining = ((u.hold - alpha * DT) / hit.duration).clamp(0., 1.);
+    let recoil = (0.50 + 0.50 * hit.strength) * remaining.sqrt();
+    crate::pose::recoil(
+        u.d.parts[1] as usize,
+        [
+            lean * 0.32 * recoil,
+            -0.044 * recoil,
+            0.23 * recoil,
+            -0.11 * recoil,
+            lean * 0.42 * recoil,
+        ],
+    )
+}
+
+pub fn draw(
+    g: &Game,
+    m: &mut Models,
+    time: f32,
+    alpha: f32,
+    low: bool,
+    bench_turn: f32,
+    preview: Option<&Battle>,
+) {
     m.vertices = 0;
     m.draws = 0;
     let fight = matches!(g.page, Page::Fight | Page::Pause | Page::TrainingComplete);
@@ -50,7 +139,7 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool, bench_tu
         };
         let (sx, sz, stage_scale) = if workbench { (0., 0., 0.78) } else { (0.55, -0.34, 1.) };
         m.battle_light(Some(cam.position));
-        m.optics(false);
+        m.optics(false, [0.; 4]);
         unsafe {
             let w = r::GetScreenWidth() as f32;
             let h = r::GetScreenHeight() as f32;
@@ -65,6 +154,12 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool, bench_tu
                 s,
                 color(if workbench { 0x547575 } else { 0xffffff }),
             );
+        }
+        if let Some(b) = preview {
+            technique_preview(b, m);
+            return;
+        }
+        unsafe {
             r::BeginMode3D(cam);
             r::BeginShaderMode(m.scene_shader);
             r::DrawCylinder(
@@ -105,7 +200,7 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool, bench_tu
         }
         crate::duel_stage::contact(sx, 0., sz, 0.);
         let yaw = if workbench { bench_turn - 0.12 } else { g.turn + 0.42 };
-        m.mech(&d, sx, 0.013, sz, yaw, [0.; 5], 0);
+        m.mech(&d, sx, 0.013, sz, yaw, Pose::default(), 0);
         unsafe {
             r::EndShaderMode();
             r::EndMode3D()
@@ -252,37 +347,31 @@ pub fn draw(g: &Game, m: &mut Models, time: f32, alpha: f32, low: bool, bench_tu
                 "land",
                 1. - u.hold / (u.d.p(1).n("landing") + if u.hot { 0.38 } else { 0. }),
             ),
-            Action::Main | Action::Sub => (
-                "fire",
-                1. - u.hold / u.shot_recovery(u.act == Action::Sub),
-            ),
+            Action::Main | Action::Sub => {
+                ("fire", 1. - u.hold / u.shot_recovery(u.act == Action::Sub))
+            }
             Action::Skill => ("idle", 0.),
             _ if u.protect > 0. => ("return", 1. - u.protect),
             _ if u.guard => ("guard", 1.),
             _ if fly => ("jump", ((5. - u.vy) / 11.).clamp(0., 1.)),
-            _ if u.vx.hypot(u.vz) > 0.1 => ("walk", (u.phase / std::f32::consts::TAU).fract()),
+            _ if u.vx.hypot(u.vz) > 0.1 => ("walk", 0.),
             _ => ("idle", 0.),
         };
-        let mut pose = crate::pose::sample(clip, t);
+        let mut pose = crate::pose::battle(u, clip, t, alpha);
         if u.act == Action::Skill {
-            if let Some(cast) = b.casts.iter().rev().find(|c| c.owner == i && !c.interrupted) {
+            if let Some(cast) = b
+                .casts
+                .iter()
+                .rev()
+                .find(|c| c.owner == i && !c.interrupted)
+            {
                 pose = crate::pose::technique(cast, b.tick, alpha);
             }
         }
         if let Some(hit) = u.reaction {
-            let facing = hit.direction[0] * u.yaw.sin() + hit.direction[1] * u.yaw.cos();
-            let lean = if facing > 0.25 { 1. } else { -1. };
-            let remaining = ((u.hold - alpha * DT) / hit.duration).clamp(0., 1.);
-            let recoil = (0.50 + 0.50 * hit.strength) * remaining.sqrt();
-            pose = [
-                lean * 0.32 * recoil,
-                -0.044 * recoil,
-                0.23 * recoil,
-                -0.11 * recoil,
-                lean * 0.42 * recoil,
-            ];
+            pose = recoil_pose(u, hit, alpha);
         }
-        m.optics(u.team != a.team);
+        m.optics(u.team != a.team, crate::combat_fx::awakening::armor(u, alpha));
         m.mech(&u.d, x, y, z, u.yaw, pose, lod);
         if i == a.target {
             unsafe { r::DrawCircle3D(v(x, y + 1.20, z), 0.095, v(1., 0., 0.), 90., color(col)) }

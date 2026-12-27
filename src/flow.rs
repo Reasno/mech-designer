@@ -567,7 +567,9 @@ impl Game {
             }
             Page::Parts => {
                 self.candidate = mv(self.candidate, v + h, 6);
-                self.turn += (i32::from(k.r) - i32::from(k.l)) as f32 * 0.35;
+                if self.slot != 4 {
+                    self.turn += (i32::from(k.r) - i32::from(k.l)) as f32 * 0.35;
+                }
                 if k.y && matches!(self.slot,3|4) {self.drill()}
                 else if k.a {
                     self.designer.parts[self.slot] = self.candidate as u8;

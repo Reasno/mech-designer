@@ -1,7 +1,72 @@
+use mech_designer::sim::{Bot, MELEE};
 use std::{collections::BTreeMap, sync::LazyLock};
+
+#[derive(serde::Deserialize)]
+pub struct JointSockets {
+    pub cores: [[[f32; 3]; 2]; 6],
+    pub bases: [[[f32; 3]; 3]; 6],
+}
+pub static SOCKETS: LazyLock<JointSockets> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../assets/data/joints.json")).unwrap());
+
+pub fn leg_sockets(base: usize, side: usize) -> [[f32; 3]; 3] {
+    let sign = if side == 0 { -1. } else { 1. };
+    SOCKETS.bases[base].map(|[x, y, z]| {
+        let stagger = if base == 3 {
+            sign * 0.056 * (1. - z / 0.46).max(0.)
+        } else {
+            0.
+        };
+        [sign * x, z, -y - stagger]
+    })
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Pose {
+    pub pitch: f32,
+    pub twist: f32,
+    pub lift: f32,
+    pub hips: [f32; 2],
+    pub knees: [f32; 2],
+    pub ankles: [f32; 2],
+    pub shoulders: [f32; 2],
+    pub elbows: [f32; 2],
+    pub pod: f32,
+    pub fall: f32,
+}
+
+impl Pose {
+    fn reach(&mut self, side: usize, angle: f32, elbow: f32) {
+        self.shoulders[side] = angle - elbow;
+        self.elbows[side] = elbow;
+    }
+
+    /// Solve the position of the ankle in the plane of the authored knee hinge.
+    /// Return angles relative to the model's rest pose, including the digitigrade legs.
+    fn foot(&mut self, base: usize, side: usize, travel: f32, clearance: f32, toe: f32) {
+        let [hip, knee, ankle] = leg_sockets(base, side);
+        let (uy, uz) = (knee[1] - hip[1], knee[2] - hip[2]);
+        let (ly, lz) = (ankle[1] - knee[1], ankle[2] - knee[2]);
+        let a = uy.hypot(uz);
+        let b = ly.hypot(lz);
+        let rest_upper = (-uz).atan2(-uy);
+        let rest_lower = (-lz).atan2(-ly);
+        let y = ankle[1] - hip[1] + clearance - self.lift;
+        let z = ankle[2] - hip[2] + travel;
+        let d = y.hypot(z).clamp((a - b).abs() + 0.00001, a + b);
+        let bend = ((d * d - a * a - b * b) / (2. * a * b))
+            .clamp(-1., 1.)
+            .acos();
+        let upper = (-z).atan2(-y) - (b * bend.sin()).atan2(a + b * bend.cos());
+        self.hips[side] = upper - rest_upper;
+        self.knees[side] = bend - (rest_lower - rest_upper);
+        self.ankles[side] = toe - self.hips[side] - self.knees[side];
+    }
+}
+
 static CLIPS: LazyLock<BTreeMap<String, Vec<[f32; 6]>>> =
     LazyLock::new(|| serde_json::from_str(include_str!("../assets/data/motion.json")).unwrap());
-pub fn sample(name: &str, phase: f32) -> [f32; 5] {
+fn sample(name: &str, phase: f32) -> [f32; 5] {
     let clip = &CLIPS[name];
     let t = phase.clamp(0., 1.);
     let i = clip.partition_point(|p| p[0] < t).clamp(1, clip.len() - 1);
@@ -11,12 +76,174 @@ pub fn sample(name: &str, phase: f32) -> [f32; 5] {
     std::array::from_fn(|k| a[k + 1] + (b[k + 1] - a[k + 1]) * u)
 }
 
-pub fn technique(cast: &mech_designer::sim::Cast, tick: u32, alpha: f32) -> [f32; 5] {
+fn react(keys: [f32; 5]) -> Pose {
+    let [pitch, lift, left, right, arm] = keys;
+    let mut p = Pose {
+        pitch,
+        lift,
+        hips: [left, right],
+        pod: arm * 0.16,
+        ..Pose::default()
+    };
+    p.reach(0, arm, -arm.abs() * 0.33);
+    p.reach(1, -arm * 0.34, -arm.abs() * 0.26);
+    p
+}
+
+pub fn recoil(base: usize, keys: [f32; 5]) -> Pose {
+    let mut p = react(keys);
+    if base < 4 {
+        for side in 0..2 {
+            p.foot(base, side, -0.24 * keys[2 + side], 0., 0.);
+        }
+    }
+    p
+}
+
+pub fn battle(u: &Bot, clip: &str, t: f32, alpha: f32) -> Pose {
+    let t = t.clamp(0., 1.);
+    let mut p = react(sample(clip, t));
+    let base = u.d.parts[1] as usize;
+    let biped = base < 4;
+    match clip {
+        "walk" => {
+            let speed = u.vx.hypot(u.vz);
+            let strength = ((speed - 0.1) / 2.4).clamp(0., 1.);
+            let heading = (u.vx * u.yaw.sin() + u.vz * u.yaw.cos()) / speed.max(0.1);
+            let phase =
+                (u.phase + speed * mech_designer::sim::DT * 4. * alpha) / std::f32::consts::TAU;
+            if biped {
+                let wave = (phase * std::f32::consts::TAU).sin();
+                p.lift = (-0.035 + 0.010 * wave.abs()) * strength;
+                p.pitch = 0.095 * heading * strength;
+                p.twist = 0.075 * wave * strength;
+                for side in 0..2 {
+                    let step = (phase + side as f32 * 0.5).fract();
+                    // Longer stance: slide the ankle back as the chassis moves forward.
+                    let swing = step > 0.58;
+                    let s = if swing {
+                        (step - 0.58) / 0.42
+                    } else {
+                        step / 0.58
+                    };
+                    let progress = if swing {
+                        -1. + 2. * s * s * (3. - 2. * s)
+                    } else {
+                        1. - 2. * s
+                    };
+                    let clearance = if swing {
+                        (s * std::f32::consts::PI).sin()
+                    } else {
+                        0.
+                    };
+                    let travel = (0.15 * heading * progress
+                        + 0.054 * (1. - heading.abs()) * progress)
+                        * strength;
+                    p.foot(
+                        base,
+                        side,
+                        travel,
+                        0.087 * clearance * strength,
+                        0.13 * clearance * progress * strength,
+                    );
+                    p.reach(
+                        side,
+                        0.21 * progress * heading * strength,
+                        -0.19 * clearance * strength,
+                    );
+                }
+            } else {
+                p = Pose {
+                    pitch: 0.06 * heading * strength,
+                    ..Pose::default()
+                };
+            }
+        }
+        "land" => {
+            let load = (1. - t).powi(2);
+            p.lift = if biped { -0.078 } else { -0.018 } * load;
+            p.reach(0, 0.18 * load, -0.18 * load);
+            p.reach(1, 0.23 * load, -0.24 * load);
+            if biped {
+                p.foot(base, 0, 0.065 * load, 0., 0.);
+                p.foot(base, 1, -0.047 * load, 0., 0.);
+            }
+        }
+        "guard" => {
+            p.reach(0, -0.52 * t, -0.38 * t);
+            p.reach(1, -0.72 * t, -0.52 * t);
+            if biped {
+                p.foot(base, 0, 0.07 * t, 0., 0.);
+                p.foot(base, 1, -0.07 * t, 0., 0.);
+            }
+        }
+        "fire" => {
+            let kick = (1. - t).powi(3);
+            p.reach(0, -0.48 * (1. - t) - 0.14 * kick, -0.38 * (1. - t));
+            p.reach(1, -0.23 * (1. - t), -0.24 * kick);
+            p.pod = -0.14 * kick;
+        }
+        "melee" | "melee_return" | "melee_finish" => {
+            let step = u.melee_step as usize;
+            let impact = MELEE[step].hit as f32 / MELEE[step].end as f32;
+            let contact = if t < impact {
+                (t / impact).powi(3)
+            } else {
+                ((1. - t) / (1. - impact)).powi(2)
+            };
+            let wind = if t < impact {
+                1. - (t / impact).powi(3)
+            } else {
+                0.
+            };
+            let sign = if step == 1 { -1. } else { 1. };
+            p.twist = sign * (0.40 * contact - 0.18 * wind);
+            p.reach(
+                0,
+                p.shoulders[0] + p.elbows[0] - 0.18 * contact,
+                -0.48 * wind - 0.09 * contact,
+            );
+            p.reach(
+                1,
+                0.25 * contact - 0.32 * wind,
+                -0.40 * wind - 0.27 * contact,
+            );
+            if biped {
+                let lead = usize::from(step == 1);
+                p.lift = -0.035 * wind - 0.049 * contact;
+                p.foot(base, lead, 0.14 * contact + 0.03 * wind, 0.036 * wind, 0.);
+                p.foot(
+                    base,
+                    1 - lead,
+                    -0.11 * contact - 0.04 * wind,
+                    0.017 * contact,
+                    0.10 * contact,
+                );
+            }
+        }
+        "jump" | "dash" | "return" | "down" => {
+            for side in 0..2 {
+                p.knees[side] = 0.72 * (-p.hips[side]).max(0.) + 0.18 * p.hips[side].abs();
+                p.ankles[side] = -0.3 * p.hips[side];
+            }
+            if clip == "down" {
+                p.fall = p.pitch;
+            }
+        }
+        _ => (),
+    }
+    p
+}
+
+pub fn technique(cast: &mech_designer::sim::Cast, tick: u32, alpha: f32) -> Pose {
     let age = cast.age(tick) as f32 + alpha;
     let warm = (age / cast.delay as f32).clamp(0., 1.);
     let settle = (1. - (age - cast.final_age() as f32).max(0.) / 9.).clamp(0., 1.);
     let mut pose = sample("guard", warm).map(|x| x * settle);
-    for (i, at) in mech_designer::sim::Cast::offsets(cast.kind).iter().enumerate() {
+    for (i, at) in mech_designer::sim::Cast::offsets(cast.kind)
+        .iter()
+        .enumerate()
+    {
         let offset = age - (cast.delay + at) as f32;
         let weight = if offset < 0. {
             0.
@@ -42,5 +269,9 @@ pub fn technique(cast: &mech_designer::sim::Cast, tick: u32, alpha: f32) -> [f32
             *value += delta * weight;
         }
     }
-    pose
+    let mut p = react(pose);
+    p.twist = -0.23 * pose[4];
+    p.knees = [(-pose[1]).max(0.) * 4.; 2];
+    p.ankles = p.knees.map(|a| -a * 0.65);
+    p
 }

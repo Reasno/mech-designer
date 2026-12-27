@@ -14,6 +14,7 @@ const BURST_RECOVERY_RATE: f32 = 1.25;
 const BURST_MOBILITY_SCALE: f32 = 1.20;
 const BURST_FUEL_SCALE: f32 = 0.75;
 const BURST_SHOOT_RATE: f32 = 1.25;
+pub const BURST_DURATION: f32 = 6.;
 pub const DT: f32 = 1. / 60.;
 pub const MAX_TICKS: u32 = 10800;
 const OPPONENT_AIM_TICKS: u32 = 18;
@@ -165,6 +166,7 @@ pub struct Bot {
     pub shielding: Option<usize>,
     pub meter: f32,
     pub burst: f32,
+    pub burst_origin: [f32; 3],
     pub combo: u8,
     pub chain: f32,
     pub confirmed: bool,
@@ -243,6 +245,7 @@ impl Bot {
             shielding: None,
             meter: 0.,
             burst: 0.,
+            burst_origin: [x, 0., z],
             combo: 0,
             chain: 0.,
             confirmed: false,
@@ -403,7 +406,7 @@ pub struct Trace {
 pub fn emitter(b: &Bot, kind: u8) -> [f32; 3] {
     let (x, h, z) = match kind {
         2 => (-0.32, 0.58, 0.13),
-        3 => (-0.37, 0.38, 0.13),
+        3 => (-0.363, 0.566, 0.445),
         4 => (-0.32, 0.59, 0.22),
         5 => (-0.30, 0.78, 0.13),
         _ => (-0.316, 0.6, 0.32),
@@ -500,6 +503,29 @@ fn dec(v: &mut f32) {
 impl Battle {
     pub fn is_training(&self) -> bool {
         self.training
+    }
+
+    pub fn technique_preview(design: Design) -> Self {
+        let kind = design.parts[4];
+        let mut battle = Self::with_bots(
+            0,
+            vec![
+                Bot::new(design, 0, 0., -1.2, 1),
+                Bot::new(
+                    crate::parts::DB.presets[1].clone(),
+                    usize::from(kind != 4),
+                    0.,
+                    1.,
+                    0,
+                ),
+            ],
+            73,
+        );
+        battle.drill = true;
+        if kind == 5 {
+            battle.bots[0].fuel = 20.;
+        }
+        battle
     }
 
     pub fn new(map: usize, roster: Vec<Design>, seed: u64) -> Self {
@@ -790,7 +816,8 @@ impl Battle {
             let mut reeling = matches!(b.act, Action::Stagger | Action::GuardBreak | Action::Down);
             if c.burst && b.meter >= 100. && b.protect == 0. && !reeling {
                 b.meter = 0.;
-                b.burst = 6.;
+                b.burst = BURST_DURATION;
+                b.burst_origin = [b.x, b.y, b.z];
                 b.fuel = (b.fuel + b.d.p(2).n("tank") * 0.5).min(b.d.p(2).n("tank"));
                 b.hot = false;
                 b.hold = 0.;

@@ -1,3 +1,4 @@
+use crate::pose::{Pose, SOCKETS, leg_sockets};
 use mech_designer::parts::{Design, LIVERIES};
 use raylib_sys as r;
 use std::{
@@ -45,6 +46,44 @@ fn matrix(x: f32, y: f32, z: f32, yaw: f32, tilt: f32, pivot: f32, scale: f32) -
         m7: 0.,
         m11: 0.,
         m15: 1.,
+    }
+}
+
+/// Rigid transforms in the model's pitch plane. A child adds its rotation at
+/// its rest socket, then inherits its parent's motion around the parent socket.
+#[derive(Clone, Copy, Default)]
+struct Hinge {
+    pitch: f32,
+    y: f32,
+    z: f32,
+}
+impl Hinge {
+    fn at(self, pitch: f32, y: f32, z: f32) -> Self {
+        if pitch == 0. {
+            return self;
+        }
+        let (s, c) = pitch.sin_cos();
+        let dy = (1. - c) * y + s * z;
+        let dz = (1. - c) * z - s * y;
+        let (s, c) = self.pitch.sin_cos();
+        Self {
+            pitch: self.pitch + pitch,
+            y: self.y + c * dy - s * dz,
+            z: self.z + s * dy + c * dz,
+        }
+    }
+
+    fn world(self, x: f32, y: f32, z: f32, yaw: f32) -> r::Matrix {
+        let (s, c) = yaw.sin_cos();
+        matrix(
+            x + s * self.z,
+            y + self.y,
+            z + c * self.z,
+            yaw,
+            self.pitch,
+            0.,
+            1.,
+        )
     }
 }
 struct Piece {
@@ -210,12 +249,17 @@ fn enamel_shader() -> r::Shader {
               float d=dot(N,L), r=1.0-clamp(dot(N,V),0.0,1.0);
               illum=vec4(d,r*r, pow(max(dot(N,normalize(V+L)),0.0),18.0),vertexColor.r);
               uv=vertexTexCoord;gl_Position=mvp*vec4(vertexPosition,1.0);}}")).unwrap();
-        let f=CString::new(format!("{frag}IN mediump vec2 uv;IN mediump vec4 illum;uniform sampler2D texture0;uniform vec3 signal;
+        let f=CString::new(format!("{frag}IN mediump vec2 uv;IN mediump vec4 illum;uniform sampler2D texture0;uniform vec3 signal;uniform vec4 surge;
             void main(){{vec3 albedo=SAMPLE(texture0,uv).rgb;float d=smoothstep(-0.23,0.42,illum.x);
             vec3 light=mix(vec3(0.46,0.57,0.65),vec3(1.03,0.99,0.93),d);
             vec3 c=albedo*light*(0.84+0.16*illum.w)+illum.y*vec3(0.055,0.12,0.13)+illum.z*vec3(0.25,0.21,0.15);
             c*=1.0-0.43*smoothstep(0.54,0.96,illum.y);
             if(uv.x>0.5 && uv.y>0.5)c=mix(c,mix(albedo*1.16+vec3(0.06),signal,signal.r*0.71),0.84);
+            float rim=smoothstep(0.24,0.89,illum.y);
+            if(surge.a>0.0){{
+              c=mix(c,c*0.44+surge.rgb*(0.75+0.34*d),surge.a*(0.44+0.46*rim));
+              c+=surge.rgb*surge.a*rim*0.20;
+            }}
             PIXEL=vec4(c,1.0);}}")).unwrap();
         let s = r::LoadShaderFromMemory(v.as_ptr(), f.as_ptr());
         assert!(
@@ -270,6 +314,7 @@ pub struct Models {
     lacquer: r::Shader,
     eye_loc: i32,
     signal_loc: i32,
+    surge_loc: i32,
     in_battle: bool,
     floor: r::Mesh,
     prints: Vec<r::Material>,
@@ -334,6 +379,7 @@ impl Models {
         Self {
             eye_loc: unsafe { r::GetShaderLocation(lacquer, c"eye".as_ptr()) },
             signal_loc: unsafe { r::GetShaderLocation(lacquer, c"signal".as_ptr()) },
+            surge_loc: unsafe { r::GetShaderLocation(lacquer, c"surge".as_ptr()) },
             lacquer,
             in_battle: false,
             floor: unsafe { r::GenMeshPlane(28., 22., 1, 1) },
@@ -399,7 +445,7 @@ impl Models {
             }
         }
     }
-    pub fn optics(&self, enemy: bool) {
+    pub fn optics(&self, enemy: bool, surge: [f32; 4]) {
         let c = if enemy {
             [1.0f32, 0.33, 0.22]
         } else {
@@ -411,40 +457,66 @@ impl Models {
                 self.signal_loc,
                 c.as_ptr().cast(),
                 r::ShaderUniformDataType::SHADER_UNIFORM_VEC3 as i32,
+            );
+            r::SetShaderValue(
+                self.lacquer,
+                self.surge_loc,
+                surge.as_ptr().cast(),
+                r::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32,
             )
         }
     }
     #[allow(clippy::too_many_arguments)]
-    pub fn mech(
-        &mut self,
-        d: &Design,
-        x: f32,
-        y: f32,
-        z: f32,
-        yaw: f32,
-        pose: [f32; 5],
-        lod: usize,
-    ) {
+    pub fn mech(&mut self, d: &Design, x: f32, y: f32, z: f32, yaw: f32, pose: Pose, lod: usize) {
         let lod = lod.min(self.parts.len() - 1);
         let mut material = self.mech_material(d.livery);
         if self.in_battle {
             material.shader = self.lacquer;
         }
+        let core = d.parts[0] as usize;
+        let base = d.parts[1] as usize;
+        let origin = Hinge::default();
+        let torso = origin.at(pose.pitch, 0.48, 0.);
+        let feet = origin.at(pose.fall, 0.48, 0.);
+        let body_y = y + pose.lift - if base == 4 { 0.12 } else { 0. };
+        let body_yaw = yaw + pose.twist;
+        let upper = |joint: Hinge| joint.world(x, body_y, z, body_yaw);
+        let base_lift = if base == 4 && pose.fall == 0. {
+            0.
+        } else {
+            pose.lift
+        };
+        let lower = |joint: Hinge| joint.world(x, y + base_lift, z, yaw);
+        let mut transforms = [upper(torso); 12];
+        transforms[11] = upper(torso.at(pose.pod, 0.765, -0.03));
+        let [[_, sy, sz], [_, ey, ez]] = SOCKETS.cores[core];
+        for side in 0..2 {
+            let travel = if core == 5 { 0.30 } else { 1. };
+            let shoulder = torso.at(pose.shoulders[side] * travel, sz, -sy);
+            let elbow = shoulder.at(pose.elbows[side] * travel, ez, -ey);
+            transforms[4 + side] = upper(shoulder);
+            transforms[if side == 0 { 3 } else { 6 }] = upper(elbow);
+            let [hip, knee, ankle] = leg_sockets(base, side);
+            let thigh = feet.at(if base < 4 { pose.hips[side] } else { 0. }, hip[1], hip[2]);
+            transforms[1 + side] = lower(thigh);
+            if base < 4 {
+                let shin = thigh.at(pose.knees[side], knee[1], knee[2]);
+                transforms[7 + side] = lower(shin);
+                transforms[9 + side] = lower(shin.at(pose.ankles[side], ankle[1], ankle[2]));
+            }
+        }
+        let chassis = lower(feet);
         for (s, n) in d.visual_parts().iter().enumerate() {
             for (g, m) in &self.parts[lod][s * 6 + *n as usize].groups {
-                let down = pose[0];
-                let a = match *g {
-                    1 | 2 if d.parts[1] < 4 => pose[*g as usize + 1],
-                    3 => pose[4],
-                    _ => 0.,
-                };
-                let pivot = if *g == 3 { 0.62 } else { 0.48 };
-                let offset = if d.parts[1] == 4 && s != 1 { -0.12 } else { 0. };
                 unsafe {
                     r::DrawMesh(
                         *m,
                         material,
-                        matrix(x, y + offset + pose[1], z, yaw, down + a, pivot, 1.),
+                        if s == 1 && *g == 0 {
+                            chassis
+                        } else {
+                            transforms[*g as usize]
+                        },
                     )
                 }
                 self.vertices += m.vertexCount as u32;

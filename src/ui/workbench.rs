@@ -365,6 +365,9 @@ impl Ui {
                 self.txt(484, y + 22, &format!("冷却 {:.2}s", p.n(cd)), 0, SILVER);
             }
         } else if g.slot == 4 {
+            self.centered(320, 80, "大招预览", 0, SILVER);
+            self.rect(186, 110, 268, 1, SEAM);
+            self.rect(186, 350, 268, 1, SEAM);
             self.mark(g.candidate, 485, 208, 34, COPPER);
             self.txt(523, 215, "R2", 2, PORCELAIN);
             let effect = p.txt("effect");
@@ -408,7 +411,11 @@ impl Ui {
         let mut keys = vec![
             (19, "方向", "选件"),
             (124, "A", "装配"),
-            (293, "L/R", "转台"),
+            if g.slot == 4 {
+                (293, "R2", "重播")
+            } else {
+                (293, "L/R", "转台")
+            },
             (545, "B", "取消"),
         ];
         if !action.is_empty() {

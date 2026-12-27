@@ -8,10 +8,14 @@ mod ui;
 use gizlet_device_input::{Button as B, Input};
 use mech_designer::{
     flow::{Game, Key, MatchMode, Page},
-    sim::{Cmd, DT},
+    sim::{Battle, Cmd, DT},
 };
 use raylib_sys as r;
 use std::ffi::CString;
+const PREVIEW_CAST_TICK: u32 = 12;
+// Includes the full overdrive effect after the last beat.
+const PREVIEW_TICKS: u32 = 300;
+
 struct App {
     g: Game,
     models: model::Models,
@@ -21,6 +25,8 @@ struct App {
     accum: f32,
     clock: f32,
     bench_turn: f32,
+    technique_preview: Option<Battle>,
+    preview_accum: f32,
     last_jump: f32,
     prior_axis: (i8, i8),
     sounds: Vec<r::Sound>,
@@ -178,6 +184,28 @@ impl App {
                 self.g.turn += dt * 0.19
             }
         }
+        if self.g.page == Page::Parts && self.g.slot == 4 {
+            if self.technique_preview.as_ref().is_none_or(|b| {
+                usize::from(b.bots[0].d.parts[4]) != self.g.candidate
+            }) || (active && k.r2) {
+                self.technique_preview = Some(Battle::technique_preview(self.g.preview()));
+                self.preview_accum = 0.;
+            }
+            if let Some(b) = &mut self.technique_preview {
+                if active && b.tick < PREVIEW_TICKS {
+                    self.preview_accum += dt;
+                    while self.preview_accum >= DT && b.tick < PREVIEW_TICKS {
+                        b.advance(Some(Cmd {
+                            skill: b.tick == PREVIEW_CAST_TICK,
+                            ..Cmd::default()
+                        }));
+                        self.preview_accum -= DT;
+                    }
+                }
+            }
+        } else {
+            self.technique_preview = None;
+        }
         self.prior_axis = axis;
         self.previous = f.mapped.bits();
         if self.g.dirty && self.bench.is_none() {
@@ -268,6 +296,7 @@ impl App {
             (self.accum / DT).clamp(0., 1.),
             self.baseline,
             self.bench_turn,
+            self.technique_preview.as_ref(),
         );
         self.ui.draw(&self.g, self.clock);
         unsafe { r::EndDrawing() }
@@ -307,6 +336,13 @@ impl App {
                 state["lesson"] = tutorial.lesson.number().into();
             }
             state["skill"] = self.g.preview().parts[4].into();
+            state["equippedSkill"] = self.g.designer.parts[4].into();
+            if let Some(p) = &self.technique_preview {
+                state["techniquePreview"] = serde_json::json!({
+                    "tick":p.tick,"beats":p.casts.first().map(|c|c.beats),
+                    "shieldedAlly":p.bots[1].shielding == Some(0)
+                });
+            }
             state["visual"] = serde_json::json!(self.g.preview().visual_parts());
             if let Some(b) = b {
                 state["practice"] = b.is_training().into();
@@ -355,6 +391,7 @@ impl App {
                 state["guarding"] = me.guard.into();
                 state["burstKind"] = me.d.burst_kind().name().into();
                 state["burst"] = (me.burst > 0.).into();
+                state["burstTime"] = me.burst.into();
                 state["meter"] = me.meter.into();
                 if me.act == mech_designer::sim::Action::Melee {
                     state["meleeStep"] = (me.melee_step + 1).into();
@@ -472,6 +509,19 @@ fn main() {
     if args.iter().any(|s| s == "--playtest-spectate") {
         g.debug_spectate_results();
     }
+    if args.iter().any(|s| s == "--playtest")
+        && let Some(preset) = args
+            .iter()
+            .find_map(|s| s.strip_prefix("--playtest-burst=")?.parse::<usize>().ok())
+            .filter(|&i| i < 3)
+    {
+        g.mode = MatchMode::Training;
+        g.map = 0;
+        g.lineup[0] = mech_designer::parts::DB.presets[preset].clone();
+        g.start();
+        g.dirty = false;
+        g.battle.as_mut().unwrap().bots[0].meter = 100.;
+    }
     #[allow(unused_mut)]
     let mut app = Box::new(App {
         g,
@@ -483,6 +533,8 @@ fn main() {
         accum: 0.,
         clock: 0.,
         bench_turn: 0.,
+        technique_preview: None,
+        preview_accum: 0.,
         last_jump: -1.,
         sounds,
         music,

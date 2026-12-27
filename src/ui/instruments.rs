@@ -142,20 +142,17 @@ impl Ui {
             JADE,
             0x53685f,
         );
-        self.txt(96, 407, "觉醒", 0, INK);
-        let burst_col = match me.d.burst_kind() {
-            mech_designer::parts::BurstKind::Mobility => JADE,
-            mech_designer::parts::BurstKind::Shooting => COPPER,
-            mech_designer::parts::BurstKind::Raging => 0xff7a5c,
-        };
+        let burst_active = me.alive() && me.burst > 0.;
+        let burst_col = crate::combat_fx::awakening::hue(me.d.burst_kind());
+        self.txt(96, 407, "觉醒", 0, if burst_active { burst_col } else { INK });
         self.ticks(
             132,
             415,
             40,
             7,
             5,
-            if me.burst > 0. {
-                me.burst / 6.
+            if burst_active {
+                me.burst / mech_designer::sim::BURST_DURATION
             } else {
                 me.meter / 100.
             },
@@ -167,6 +164,8 @@ impl Ui {
             "防御崩溃".to_string()
         } else if me.counter > 0. && me.alive() {
             "反击就绪".to_string()
+        } else if burst_active {
+            format!("{}觉醒  {:.1}s", me.d.burst_kind().name(), me.burst)
         } else if b.drill {
             "START 返回工坊".to_string()
         } else if !me.alive() {
@@ -174,9 +173,7 @@ impl Ui {
         } else if me.hot {
             "喷射过热".to_string()
         } else if me.overdrive > 0. {
-            "飞轮超频中".to_string()
-        } else if me.burst > 0. {
-            format!("{}觉醒中", me.d.burst_kind().name())
+            "堆芯超频中".to_string()
         } else if me.meter >= 100. {
             format!("SELECT  {}觉醒就绪", me.d.burst_kind().name())
         } else if me.act == Action::Land {
@@ -201,6 +198,8 @@ impl Ui {
                 PEACH
             } else if me.counter > 0. {
                 COPPER
+            } else if burst_active {
+                burst_col
             } else {
                 0xc5d6c7
             },
