@@ -638,24 +638,22 @@ impl Game {
             self.event = self.event.max(b.cue);
             if let Some(outcome) = b.outcome {
                 if b.drill {self.drill();return;}
-                let m = &b.bots[0];
-                let grade = score(
-                    outcome,
-                    0,
-                    m.contribution,
-                    m.supports,
-                    m.spent,
-                    b.bots.len() == 4,
-                );
-                let ranked = matches!(self.mode, MatchMode::Duel | MatchMode::Duo) && !b.spectate;
-                if ranked && grade.rank == 'S' {
+                let rank = if let Some(cup) = &mut self.tournament {
+                    cup.record(b, || (self.rng.next() & 1) as usize);
+                    cup.player_rank()
+                } else if b.last_standing {
+                    b.last_standing_rank()
+                } else if matches!(self.mode, MatchMode::Duel | MatchMode::Duo) && !b.spectate {
+                    let m = &b.bots[0];
+                    Some(score(outcome, 0, m.contribution, m.supports, m.spent, b.bots.len() == 4).rank)
+                } else {
+                    None
+                };
+                if rank == Some('S') {
                     self.reward = self.garage.grant_random(&mut self.rng);
-                    self.dirty = true;
+                    self.dirty |= self.reward.is_some();
                 } else {
                     self.reward = None;
-                }
-                if let Some(cup) = &mut self.tournament {
-                    cup.record(b, || (self.rng.next() & 1) as usize);
                 }
                 if self.mode.configurable_driver() {
                     self.finish = Some(Finish::new(b, self.focus, std::mem::take(&mut self.replay)));
@@ -808,7 +806,7 @@ impl Game {
                         self.go(Page::Desk);
                         self.row = 5;
                     } else {
-                        self.message = "未解锁：选择「玩家驾驶」参加 1v1 或 2v2，取得 S 级可随机解锁".into();
+                        self.message = "未解锁：选择「玩家驾驶」并取得 S 级可随机解锁".into();
                     }
                 } else if k.b {
                     self.go(Page::Desk);

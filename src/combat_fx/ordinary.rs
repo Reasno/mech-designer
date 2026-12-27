@@ -262,7 +262,24 @@ impl Brush {
             ImpactKind::Chip => 0xe5b278,
             ImpactKind::Hit => 0xffa35c,
             ImpactKind::Break => 0xff813f,
+            ImpactKind::Parry => 0xfff0a8,
         };
+        if e.kind == ImpactKind::Parry {
+            let r = 0.22 + t * 0.62;
+            self.hoop(p, d, r, 0.06, 0., TAU, 10, c, o);
+            self.hoop(p, d, r * 0.62, 0.035, 0., TAU, 6, IV, o);
+            for j in 0..8 {
+                let a = j as f32 * TAU / 8. + spin;
+                self.tri(
+                    radial(p, side, up, r * 0.7, a),
+                    radial(p, side, up, r * 1.18, a + 0.12),
+                    radial(p, side, up, r * 1.18, a - 0.12),
+                    c,
+                    o * 0.8,
+                );
+            }
+            return;
+        }
         if e.kind == ImpactKind::Block {
             let r = 0.24 + t * 0.54;
             for j in 0..6 {

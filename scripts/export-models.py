@@ -255,6 +255,54 @@ def export(collections,filename):
         for name,bb in groups.items():
             buf.extend(struct.pack('<BI',groups_order.index(name),len(bb)//21));buf.extend(bb)
     filename.write_bytes(buf)
+def proxy_mesh(original,points,faces):
+    me=bpy.data.meshes.new(original.name+' profile');me.from_pydata(points,[],faces);me.update()
+    uv=me.uv_layers.new(name='Atlas');pigment=original['pigment']
+    for poly in me.polygons:
+        for corner,li in enumerate(poly.loop_indices):
+            u,v=[(.08,.08),(.42,.08),(.42,.42),(.08,.42)][corner%4]
+            uv.data[li].uv=(u+.5*(pigment%2),v+(.5 if pigment<2 else 0))
+    return me
+
+def sleeve_lod(original,level):
+    # Retain full-length ends and cross section instead of collapsing a long
+    # barrel or strut to a spike. Tube/skin/shell all store ordered rings.
+    src=original.data; n=len(src.polygons[0].vertices); stacks=len(src.vertices)//n
+    count=min(n,6 if level==1 else 4)
+    if original.name.startswith('Fan vane') and level==2:count=3
+    rows=[0,stacks-1]
+    if original.name.startswith('Scapular intake') and stacks>2:rows.insert(1,stacks//2)
+    points=[src.vertices[k*n+round(j*n/count)%n].co.copy() for k in rows for j in range(count)]
+    faces=[tuple(reversed(range(count))),tuple(range(len(points)-count,len(points)))]
+    for k in range(len(rows)-1):
+        for j in range(count):
+            a=k*count+j;b=k*count+(j+1)%count;faces.append((a,b,b+count,a+count))
+    return proxy_mesh(original,points,faces)
+
+def ring_lod(original, level):
+    # Sweep a smaller section along the same authored rim. A decimator does
+    # not know that an open sight or wheel is the identifying feature.
+    source=original.data
+    verts=source.vertices
+    assert len(verts)==68
+    closed=not original.name.startswith('Crescent cutter')
+    small=original.name.startswith('Side intake')
+    count=(6 if level==1 else 5) if small else (10 if level==1 else 7)
+    ends=count if closed else count+1
+    points=[];faces=[]
+    for j in range(ends):
+        q=round(16*j/count)*4
+        row=[verts[q+k].co.copy() for k in range(4)]
+        points.extend(row if level==1 and not small else [row[0],(row[1]+row[2])*.5,row[3]])
+    stride=4 if level==1 and not small else 3
+    for j in range(count):
+        nxt=(j+1)%ends
+        for k in range(stride):
+            h=(k+1)%stride
+            faces.append((j*stride+k,j*stride+h,nxt*stride+h,nxt*stride+k))
+    if not closed:faces.extend([tuple(reversed(range(stride))),tuple(range(count*stride,(count+1)*stride))])
+    return proxy_mesh(original,points,faces)
+
 if sys.argv[-1]=='lod':
     bpy.ops.wm.open_mainfile(filepath=str(root/'mechs.blend'))
     for level,ratio in [(1,.55),(2,.24)]:
@@ -271,6 +319,18 @@ if sys.argv[-1]=='lod':
                     shoes=[o for o in objects if o.name.startswith('Tread shoe')]
                     objects=[o for o in objects if o not in shoes[1::2]]
                 budget=([610,475,155,155,95] if level==1 else [280,225,66,71,48])[keys.index(s)]
+                rims=[o for o in objects if o.name.startswith(('Shield hinge','Exposed tire','Sight ring','Lift shroud','Crescent cutter','Side intake'))]
+                for original in rims:
+                    me=ring_lod(original,level)
+                    item=bpy.data.objects.new(original.name,me);item['group']=original['group'];dest.objects.link(item)
+                    budget-=sum(len(p.vertices)-2 for p in me.polygons)
+                objects=[o for o in objects if o not in rims]
+                sleeves=[o for o in objects if o.name.startswith(('Scapular intake','Ventral exhaust','Pencil barrel','Wrist clamp','Fan vane','Cutter insert'))]
+                for original in sleeves:
+                    me=sleeve_lod(original,level)
+                    item=bpy.data.objects.new(original.name,me);item['group']=original['group'];dest.objects.link(item)
+                    budget-=sum(len(p.vertices)-2 for p in me.polygons)
+                objects=[o for o in objects if o not in sleeves]
                 source=sum(len(p.vertices)-2 for o in objects for p in o.data.polygons)
                 local_ratio=min(ratio,(budget-.6*len(objects))/max(1,source))
                 for original in objects:

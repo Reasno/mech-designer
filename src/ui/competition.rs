@@ -86,6 +86,9 @@ impl Ui {
             for (n, line) in info.iter().enumerate() {
                 self.txt(336, 222 + n as i32 * 35, line, 1, DIM);
             }
+            if last_standing && !g.watch {
+                self.txt(336, 327, "S 级：获胜且至少击坠一台", 1, BRASS);
+            }
         }
         let action = match g.mode {
             MatchMode::Tutorial => "开始教学",
@@ -115,8 +118,19 @@ impl Ui {
             self.txt(28, 81, "无人幸存", 2, 0xffcb90);
             self.txt(28, 122, "同归于尽 · 平局", 1, INK);
         }
-        if !b.spectate && winner != Some(0) {
-            self.txt(20, 205, "你的机甲已淘汰", 1, PAPER);
+        if let Some(rank) = b.last_standing_rank() {
+            self.rect(14, 197, 229, 112, HAZE);
+            self.txt(26, 203, &format!("本场评级  {rank}"), 2, PAPER);
+            if let Some(id) = g.reward {
+                self.swatch(id as usize, 26, 244, 49, 49);
+                self.txt(84, 243, "涂装已解锁", 0, BRASS);
+                self.txt(84, 270, &LIVERIES[id as usize].name, 1, PAPER);
+            } else if rank == 'S' {
+                self.txt(26, 253, "全部涂装已收集", 0, DIM);
+            } else {
+                self.txt(26, 245, "S 级条件", 0, BRASS);
+                self.txt(26, 272, "获胜且至少击坠一台", 0, DIM);
+            }
         }
         self.rect(265, 221, 364, 218, INK);
         self.txt(278, 229, "参赛机甲", 2, PAPER);
@@ -184,9 +198,26 @@ impl Ui {
             self.txt(28, 405, &format!("{}  VS  {}", cup.entrants[p[0]].name, cup.entrants[p[1]].name), 1, INK);
             let tie = cup.results.iter().flatten().last().is_some_and(|r| r.tiebreak);
             if tie { self.txt(485, 378, "上场平局判定", 0, 0xe4b47d); }
+            else if drives { self.txt(465, 378, "夺冠可获 S 级", 0, 0xe4b47d); }
         } else if let Some(i) = cup.champion() {
             self.txt(28, 378, "锦标赛冠军", 0, 0xe4b47d);
-            self.txt(28, 402, &format!("{:02}  {}", i + 1, cup.entrants[i].name), 3, INK);
+            self.txt(28, 402, &format!("{:02}  {}", i + 1, cup.entrants[i].name), 2, INK);
+            if let Some(rank) = cup.player_rank() {
+                self.rect(334, 383, 1, 43, 0x547775);
+                if let Some(id) = g.reward {
+                    self.swatch(id as usize, 347, 382, 44, 44);
+                    self.txt(401, 376, &format!("评级 {rank} · 涂装已解锁"), 0, 0xe4b47d);
+                    self.txt(401, 403, &LIVERIES[id as usize].name, 1, INK);
+                } else {
+                    self.txt(347, 376, &format!("玩家评级  {rank}"), 0, 0xe4b47d);
+                    self.txt(347, 403, match rank {
+                        'S' => "全部涂装已收集",
+                        'A' => "晋级决赛",
+                        'B' => "晋级半决赛",
+                        _ => "八强赛淘汰",
+                    }, 1, INK);
+                }
+            }
         }
         self.foot(if game.is_none() { "A  返回对战准备" }
             else if drives { "A / START  驾驶出战      B  退出锦标赛" }

@@ -42,11 +42,21 @@ fn three_rounds_advance_the_correct_seeds_and_crown_a_champion() {
         assert_eq!(battle.spectate, !pair.contains(&0));
         assert_eq!(battle.bank, [6000; 2]);
         settle(&mut game, Outcome::Winner(side));
+        if i < 6 {
+            assert!(game.reward.is_none());
+            assert!(game.garage.unlocked.is_empty());
+        }
     }
     let cup = game.tournament.as_ref().unwrap();
     assert_eq!(cup.champion(), Some(0));
     assert_eq!(cup.next(), None);
-    assert!(game.garage.unlocked.is_empty());
+    assert_eq!(cup.player_rank(), Some('S'));
+    let reward = game.reward.expect("player champion reward");
+    assert_eq!(game.garage.unlocked, [reward]);
+    for _ in 0..120 {
+        game.simulate(Cmd::default());
+    }
+    assert_eq!(game.garage.unlocked, [reward]);
 }
 
 #[test]
@@ -67,4 +77,25 @@ fn ties_advance_one_entrant_and_eliminated_player_can_skip_the_rest() {
     let cup = game.tournament.as_ref().unwrap();
     assert!(cup.results.iter().all(|r| r.is_some_and(|r| r.winner != 0)));
     assert!(cup.champion().is_some());
+    assert_eq!(cup.player_rank(), Some('C'));
+    assert!(game.garage.unlocked.is_empty());
+}
+
+#[test]
+fn tournament_rank_follows_the_round_and_ignores_spectator_wins() {
+    for (watch, loss, rank) in [(false, Some(4), Some('B')), (false, Some(6), Some('A')), (true, None, None)] {
+        let mut game = Game::new(Garage::default(), 42);
+        game.mode = MatchMode::Tournament;
+        game.watch = watch;
+        game.start();
+        for i in 0..7 {
+            open_match(&mut game);
+            settle(&mut game, Outcome::Winner(usize::from(loss == Some(i))));
+        }
+        let cup = game.tournament.as_ref().unwrap();
+        assert_eq!(cup.champion() == Some(0), watch);
+        assert_eq!(cup.player_rank(), rank);
+        assert!(game.reward.is_none());
+        assert!(game.garage.unlocked.is_empty());
+    }
 }

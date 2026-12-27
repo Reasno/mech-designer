@@ -7,6 +7,7 @@ pub enum ImpactKind {
     Block,
     GuardBreak,
     Break,
+    Parry,
 }
 #[derive(Clone, Copy)]
 pub struct Impact {
@@ -25,6 +26,7 @@ impl Impact {
             ImpactKind::Hit => 19,
             ImpactKind::Block => 22,
             ImpactKind::GuardBreak => 26,
+            ImpactKind::Parry => 22,
             ImpactKind::Chip => 13,
         }
     }
@@ -170,6 +172,28 @@ impl Battle {
         b.vz = 0.;
         self.cue = 3;
     }
+    /// Control attached to telegraphed techniques. The anchor slam is the only
+    /// root source: it locks a grounded victim's actuators for a short beat.
+    pub(super) fn apply_kit_control(&mut self, kind: u8, j: usize, beat: u8) {
+        let grounded = kind == 3
+            && beat == 1
+            && {
+                let b = &self.bots[j];
+                b.y <= arena::floor(self.map, b.x, b.z, b.y) + 0.25
+            };
+        let b = &mut self.bots[j];
+        match kind {
+            0 => b.apply_slow(1.1, 0.55),
+            2 => b.apply_slow(1.3, 0.60),
+            3 => {
+                b.apply_slow(1.5, 0.55);
+                if grounded {
+                    b.apply_root(0.45);
+                }
+            }
+            _ => {}
+        }
+    }
     pub(super) fn advance_casts(&mut self) {
         let mut n = 0;
         while n < self.casts.len() {
@@ -243,9 +267,12 @@ impl Battle {
                         }
                     };
                     if hit {
-                        self.hit_at(c.owner, j, power, id, q, std::array::from_fn(|n| {
+                        let landed = self.hit_at(c.owner, j, power, id, q, std::array::from_fn(|n| {
                             q[n] - if c.kind == 3 { c.end[n] } else { p[n] }
                         }), beat != 0);
+                        if landed {
+                            self.apply_kit_control(c.kind, j, beat);
+                        }
                     }
                 }
             }
@@ -287,6 +314,8 @@ impl Battle {
                         kind: 6,
                         alt: true,
                         home: arena::clear(self.map, p, q),
+                        slow: 0.70,
+                        slow_time: 0.8,
                     });
                 }
             }

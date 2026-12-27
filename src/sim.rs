@@ -5,6 +5,8 @@ use crate::{
 mod techniques;
 mod equipment;
 mod seawall;
+#[cfg(test)]
+mod equipment_trials;
 pub use seawall::{SHIELD_CONTACT, SHIELD_RECOVERY};
 pub use techniques::{Cast, Impact, ImpactKind};
 pub use crate::parts::BurstKind as AwakenType;
@@ -29,6 +31,9 @@ const GUARD_BREAK_TIME: f32 = 0.42;
 const STEP_TIME: f32 = 0.16;
 const COUNTER_WINDOW: f32 = 0.85;
 const COUNTER_DAMAGE: f32 = 1.30;
+/// Tapping guard just before impact opens a short parry window. Holding guard
+/// keeps the ordinary chip-damage block; the edge is what makes parry skillful.
+const PARRY_WINDOW: f32 = 0.20;
 
 struct CombatStyle {
     step_cost: f32,
@@ -50,7 +55,7 @@ impl CombatStyle {
                 guard_move: 0.35,
                 guard_drain: 48.,
                 guard_load: 1.12,
-                guard_chip: 0.18,
+                guard_chip: 0.08,
                 melee_pressure: 1.,
             },
             BurstKind::Shooting => Self {
@@ -60,7 +65,7 @@ impl CombatStyle {
                 guard_move: 0.35,
                 guard_drain: 38.,
                 guard_load: 1.,
-                guard_chip: 0.14,
+                guard_chip: 0.05,
                 melee_pressure: 1.,
             },
             BurstKind::Raging => Self {
@@ -70,7 +75,8 @@ impl CombatStyle {
                 guard_move: 0.58,
                 guard_drain: 30.,
                 guard_load: 0.80,
-                guard_chip: 0.10,
+                // Heavy cores take no chip damage while the guard holds.
+                guard_chip: 0.,
                 melee_pressure: 1.30,
             },
         }
@@ -170,6 +176,9 @@ pub struct Bot {
     pub flash: f32,
     pub shield: f32,
     pub shield_t: f32,
+    pub slow: f32,
+    pub slow_factor: f32,
+    pub root: f32,
     pub overdrive: f32,
     pub shielding: Option<usize>,
     pub meter: f32,
@@ -251,6 +260,9 @@ impl Bot {
             flash: 0.,
             shield: 0.,
             shield_t: 0.,
+            slow: 0.,
+            slow_factor: 1.,
+            root: 0.,
             overdrive: 0.,
             shielding: None,
             meter: 0.,
@@ -309,6 +321,31 @@ impl Bot {
         self.hot = true;
         self.recoil(HitReaction { duration: GUARD_BREAK_TIME, strength: 1., direction }, true, speed);
         self.act = Action::GuardBreak;
+    }
+    /// 护幕护盾存在时免疫减速与定身；取更强的减速系数并刷新持续时间。
+    pub fn apply_slow(&mut self, duration: f32, factor: f32) {
+        if self.shield > 0. || duration <= 0. {
+            return;
+        }
+        if self.slow <= 0. || factor < self.slow_factor {
+            self.slow_factor = factor;
+        }
+        self.slow = self.slow.max(duration);
+    }
+    pub fn apply_root(&mut self, duration: f32) {
+        if self.shield > 0. || duration <= 0. {
+            return;
+        }
+        self.root = self.root.max(duration);
+    }
+    pub fn control_scale(&self) -> f32 {
+        if self.root > 0. {
+            0.
+        } else if self.slow > 0. {
+            self.slow_factor
+        } else {
+            1.
+        }
     }
     /// 霸体觉醒：攻击动作中不吃僵直、不打断蓄力。
     fn burst_super_armor(&self) -> bool {
@@ -372,6 +409,9 @@ pub struct Shot {
     pub kind: u8,
     pub alt: bool,
     pub home: bool,
+    /// Control applied on hit by homing kit projectiles (slow duration/factor).
+    pub slow: f32,
+    pub slow_time: f32,
 }
 // Last ten simulation samples, including the posed emitter at launch. The
 // renderer reads these; no collision or guidance code reads the painted path.
@@ -499,6 +539,7 @@ pub struct Battle {
     pub fx: Vec<Impact>,
     pub casts: Vec<Cast>,
     pub cue: u8,
+    pending_parry: Vec<(usize, [f32; 2])>,
     opponent_team_ready_at: u32,
 }
 fn wrap(v: f32) -> f32 {
@@ -585,6 +626,24 @@ impl Battle {
         self.spectate || (self.last_standing && !self.bots[0].alive())
     }
 
+    pub fn last_standing_rank(&self) -> Option<char> {
+        let outcome = self.outcome?;
+        if !self.last_standing || self.spectate {
+            return None;
+        }
+        let won = outcome == Outcome::Winner(0);
+        let kills = self.bots[0].kills;
+        Some(if won && kills > 0 {
+            'S'
+        } else if won || kills >= 2 {
+            'A'
+        } else if kills == 1 {
+            'B'
+        } else {
+            'C'
+        })
+    }
+
     pub(crate) fn training(map: usize, roster: [Design; 3], seed: u64) -> Self {
         let [player, first, second] = roster;
         let mut battle = Self::with_bots(
@@ -618,6 +677,7 @@ impl Battle {
             fx: Vec::with_capacity(32),
             casts: Vec::with_capacity(4),
             cue: 0,
+            pending_parry: Vec::new(),
             opponent_team_ready_at: 0,
         }
     }
@@ -845,6 +905,8 @@ impl Battle {
                 &mut b.chain,
                 &mut b.burst,
                 &mut b.shield_t,
+                &mut b.slow,
+                &mut b.root,
                 &mut b.overdrive,
                 &mut b.guard_recharge,
                 &mut b.counter,
@@ -916,7 +978,9 @@ impl Battle {
             } else {
                 1.
             };
+            let control = b.control_scale();
             if (c.step || c.dash)
+                && b.root <= 0.
                 && (cancel || (second && c.dash && b.act==Action::Dash))
                 && !b.hot
                 && b.fuel >= if c.step { step_cost } else { dash_cost }
@@ -938,6 +1002,11 @@ impl Battle {
                 }
             }
             b.guard = c.guard && !b.guard_needs_release && !b.hot && b.act == Action::Idle;
+            let guard_edge = b.guard && !b.equipment.guard_engaged;
+            b.equipment.guard_engaged = b.guard;
+            if guard_edge {
+                b.equipment.parry = PARRY_WINDOW;
+            }
             if b.guard {
                 b.guard_recharge = GUARD_RECHARGE_DELAY;
                 b.fuel -= style.guard_drain * DT;
@@ -948,10 +1017,10 @@ impl Battle {
                 }
             }
             b.sustain_boost(c,mx,mz);
-            if c.jump && grounded && !hard && !b.hot && !b.guard && !b.equipment.rebounded && !c.dash {
+            if c.jump && grounded && b.root <= 0. && !hard && !b.hot && !b.guard && !b.equipment.rebounded && !c.dash {
                 b.vy = 5.8;
             }
-            if c.rise && !(b.act==Action::Dash && b.d.parts[2]==5) && b.y < 4.8 && !b.hot && !hard && !b.guard && b.fuel > 0. {
+            if c.rise && b.root <= 0. && !(b.act==Action::Dash && b.d.parts[2]==5) && b.y < 4.8 && !b.hot && !hard && !b.guard && b.fuel > 0. {
                 b.vy = (b.vy + 20. * DT).min(4.1);
                 b.fuel -= b.d.p(2).n("rise_cost") * DT * fuel_scale
             }
@@ -960,7 +1029,7 @@ impl Battle {
                     b.d.p(1).n("step") / STEP_TIME
                 } else {
                     b.d.p(2).n("dash") * if b.d.parts[2]==5 {0.65+0.7*b.equipment.spool} else {1.}
-                } * speed_scale;
+                } * speed_scale * control;
                 (b.dx * speed, b.dz * speed)
             } else if b.act == Action::ShieldBash {
                 b.shield_step(self.tick)
@@ -971,7 +1040,7 @@ impl Battle {
                 if b.windup.is_some() && b.target == b.melee_target && distance > 1.12
                     && self.tick - b.melee_born <= beat.hit
                 {
-                    let speed = ((distance - 1.12) / DT).min(5.4);
+                    let speed = ((distance - 1.12) / DT).min(5.4) * control;
                     (fx * speed, fz * speed)
                 } else {
                     (0., 0.)
@@ -989,6 +1058,7 @@ impl Battle {
                             1.
                         }
                         * speed_scale
+                        * control
                 };
                 (mx * speed, mz * speed)
             };
@@ -1150,6 +1220,17 @@ impl Battle {
                 self.bots[i].confirmed = confirmed;
             }
         }
+        for (i, dir) in self.pending_parry.drain(..) {
+            self.bots[i].recoil(
+                HitReaction {
+                    duration: 0.30,
+                    strength: 0.5,
+                    direction: dir,
+                },
+                true,
+                2.4,
+            );
+        }
         if self.training {
             return;
         }
@@ -1229,6 +1310,11 @@ impl Battle {
         b.protect = 1.;
         b.shield = 0.;
         b.shield_t = 0.;
+        b.slow = 0.;
+        b.slow_factor = 1.;
+        b.root = 0.;
+        b.equipment.guard_engaged = false;
+        b.equipment.parry = 0.;
         b.shielding = None;
         b.overdrive = 0.;
         b.combo = 0;
@@ -1310,6 +1396,15 @@ impl Battle {
         } else {
             0.
         };
+        // Kinetic/energy weapons briefly stall actuators on a clean hit.
+        // Spread guns and volley pods keep their identity as damage patterns.
+        let (slow_factor, slow_time) = match (k, alt) {
+            (0, true) => (0.65, 0.8),
+            (2, _) => (0.70, 0.7),
+            (3, _) => (0.60, 0.9),
+            (4, _) => (0.75, 0.8),
+            _ => (1., 0.),
+        };
         for n in 0..count {
             if self.shots.len() >= 96 {
                 break;
@@ -1353,6 +1448,8 @@ impl Battle {
                 kind: k,
                 alt,
                 home: red && !(k==1 && alt || k==5 && !alt),
+                slow: slow_factor,
+                slow_time,
             })
         }
         self.cue = 1;
@@ -1501,7 +1598,7 @@ impl Battle {
                 {
                     let point = techniques::forward(old, s.p, u);
                     finish(s, point);
-                    hits.push((s.owner, j, s.damage, s.action_id, point, s.v));
+                    hits.push((s.owner, j, s.damage, s.action_id, point, s.v, s.slow, s.slow_time));
                     if cluster {cluster_contacts.push((s.action_id,j));}
                     return false;
                 }
@@ -1513,8 +1610,10 @@ impl Battle {
         for (id,j) in cluster_contacts {
             for s in self.shots.iter_mut().filter(|s|s.action_id==id && s.kind==5 && !s.alt) {s.cluster_hits |= 1<<j;}
         }
-        for (i, j, d, id, p, v) in hits {
-            self.hit_at(i, j, d, id, p, v, false);
+        for (i, j, d, id, p, v, slow, slow_time) in hits {
+            if self.hit_at(i, j, d, id, p, v, false) && slow_time > 0. {
+                self.bots[j].apply_slow(slow_time, slow);
+            }
         }
         for (p, v) in ric {
             self.impact(p, 2, ImpactKind::Chip, v, None)
@@ -1618,6 +1717,7 @@ impl Battle {
         let guard_contact = front && b.guard;
         let guard_broken = guard_contact && b.fuel <= guard_load;
         let guarded = guard_contact && !guard_broken;
+        let parry_hit = guarded && b.equipment.parry > 0.001;
         if guarded {
             b.fuel -= guard_load;
             if victim_kind == BurstKind::Raging && d >= 18. {
@@ -1625,11 +1725,21 @@ impl Battle {
             }
             d *= style.guard_chip;
         }
+        if parry_hit {
+            b.equipment.parry = 0.;
+            b.fuel = (b.fuel + 10.).min(b.d.p(2).n("tank"));
+            b.counter = COUNTER_WINDOW;
+            let team = b.team;
+            self.pending_parry.push((i, [dx, dz]));
+            self.impact(p, team, ImpactKind::Parry, dir, Some((i, j)));
+            self.cue = self.cue.max(0);
+            return false;
+        }
         let dmg = (d
             * (1. - b.d.p(0).n("armor") / 100.)
             * [1., 0.8, 0.65, 0.50][b.combo.min(3) as usize])
             .round()
-            .max(1.) as i32;
+            .max(if guarded { 0. } else { 1. }) as i32;
         let paid = b.hp.min(dmg);
         b.hp -= paid;
         b.flash = 0.12;
@@ -1639,6 +1749,13 @@ impl Battle {
         }
         let effect = paid as f32 / b.max as f32 * b.d.cost() as f32;
         let ko = b.hp == 0;
+        if ko {
+            // Death cancels the active awakening and overdrive; the spent meter
+            // is not refunded, so respawn starts from zero charge.
+            b.burst = 0.;
+            b.overdrive = 0.;
+            b.meter = 0.;
+        }
         let armored = b.burst_super_armor();
         let rescue = if armored && !ko {
             // 霸体觉醒：掉血但不产生僵直，也不打断近战与大招。
@@ -1901,7 +2018,9 @@ mod contact_tests {
         b.advance(Some(Cmd::default()));
         assert!(b.bots[0].fuel > remaining);
 
-        b.advance(Some(guard));
+        for _ in 0..13 {
+            b.advance(Some(guard));
+        }
         let fuel = b.bots[0].fuel;
         assert!(!b.hit(2, 0, 20., 1));
         assert!(b.bots[0].guard && b.bots[0].fuel < fuel);
@@ -1937,7 +2056,7 @@ mod contact_tests {
             b.fire(0, true);
             recovery[i] = b.bots[0].hold;
         }
-        assert!(block[0] > block[1] && block[1] > block[2]);
+        assert!(block[0] > block[1] && block[1] > 0 && block[2] == 0);
         assert!(block_cost[0] > block_cost[1] && block_cost[1] > block_cost[2]);
         assert_eq!(step, [15., 18., 22.]);
         assert!(recovery[1] < recovery[0] && recovery[1] < recovery[2]);
@@ -2030,8 +2149,17 @@ mod contact_tests {
         for _ in 0..MELEE[0].hit {
             b.advance(Some(Cmd { guard: true, ..Cmd::default() }));
         }
-        assert_eq!(b.fx.last().unwrap().kind, ImpactKind::Block);
+        assert_eq!(b.fx.last().unwrap().kind, ImpactKind::Parry);
         assert!(!b.bots[2].confirmed);
+        // Holding guard past the tap window returns to ordinary chip block.
+        for _ in 0..20 {
+            b.advance(Some(Cmd { guard: true, ..Cmd::default() }));
+        }
+        b.strike(2);
+        for _ in 0..MELEE[0].hit {
+            b.advance(Some(Cmd { guard: true, ..Cmd::default() }));
+        }
+        assert_eq!(b.fx.last().unwrap().kind, ImpactKind::Block);
     }
     #[test]
     fn melee_breaks_boost_and_blocks_player_actions_until_recovery() {
@@ -2071,6 +2199,13 @@ mod contact_tests {
         }
         assert!(b.bots[0].z < -0.22);
         assert_eq!(b.bots[0].y, 0.);
+        // Lighter armour extends stagger slightly; wait for recovery before stepping.
+        for _ in 0..8 {
+            b.advance(Some(Cmd::default()));
+            if b.bots[0].act != Action::Stagger {
+                break;
+            }
+        }
         b.advance(Some(pressed));
         assert_eq!(b.bots[0].act, Action::Step);
         assert!(b.bots[0].burst > 0.);
@@ -2113,8 +2248,10 @@ mod contact_tests {
         b.bots[0].burst = 6.;
         let hp = b.bots[0].hp;
         assert!(b.hit(2, 0, 100., 1));
-        // 100 * 觉醒增伤 1.15 * 机动型受击 0.90 * 装甲 0.98 ≈ 101
-        assert_eq!(hp - b.bots[0].hp, 101);
+        // 100 * 觉醒增伤 1.15 * 机动型受击 0.90 * 装甲减免
+        let armor = b.bots[0].d.p(0).n("armor");
+        let expected = (100. * 1.15 * 0.90 * (1. - armor / 100.)).round() as i32;
+        assert_eq!(hp - b.bots[0].hp, expected);
         assert_eq!(b.bots[0].meter, 0.);
         assert_eq!(b.bots[2].meter, 0.);
     }
@@ -2123,20 +2260,24 @@ mod contact_tests {
         let mut b = mixed_duel();
         b.drill = true;
         let victim = &mut b.bots[1];
+        victim.d.parts[0] = 5;
         victim.burst = 6.;
         victim.act = Action::Main;
         victim.hold = 0.4;
         victim.windup = Some((77, 1));
         let hp = victim.hp;
         assert!(b.hit(2, 1, 100., 2));
-        // 100 * 霸体减伤 0.80 * 堡垒舱装甲 0.87 ≈ 70
-        assert_eq!(hp - b.bots[1].hp, 70);
+        // 霸体觉醒受击减伤 20%，再叠重型舱装甲（攻击者未开觉醒）。
+        let armor = b.bots[1].d.p(0).n("armor");
+        let expected = (100. * 0.80 * (1. - armor / 100.)).round() as i32;
+        assert_eq!(hp - b.bots[1].hp, expected);
         assert_eq!(b.bots[1].act, Action::Main);
         assert!(b.bots[1].reaction.is_none());
         assert_eq!(b.bots[1].windup, Some((77, 1)));
         // 未开觉醒的同装甲机体吃满僵直。
         let mut plain = mixed_duel();
         plain.drill = true;
+        plain.bots[1].d.parts[0] = 5;
         plain.bots[1].act = Action::Main;
         plain.bots[1].hold = 0.4;
         assert!(plain.hit(2, 1, 100., 3));

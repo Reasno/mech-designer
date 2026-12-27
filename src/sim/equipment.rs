@@ -21,6 +21,8 @@ pub(super) struct Equipment {
     pub brake: f32,
     pub last_gun: Option<bool>,
     pub ram: bool,
+    pub guard_engaged: bool,
+    pub parry: f32,
 }
 impl Bot {
     pub fn survey_lock(&self) -> bool {
@@ -28,6 +30,9 @@ impl Bot {
     }
     pub fn anchored(&self) -> bool {
         self.equipment.braced
+    }
+    pub fn parry_window(&self) -> bool {
+        self.equipment.parry > 0.001
     }
     pub(super) fn profile_tick(&mut self, c: Cmd, grounded: bool, side: f32, sight: bool) {
         let e = &mut self.equipment;
@@ -38,6 +43,7 @@ impl Bot {
             &mut e.brake,
             &mut e.skid,
             &mut e.lift_weight,
+            &mut e.parry,
         ] {
             dec(q)
         }
@@ -366,7 +372,7 @@ mod tests {
             for _ in 0..14 {
                 b.projectiles();
             }
-            assert_eq!(b.bots[1].hp < hp, core == 4);
+            assert_eq!(b.bots[1].hp, hp, "heavy core {core} guard must fully absorb");
         }
         let mut b = lane([5, 2, 0, 0, 0]);
         ticks(&mut b, Cmd::default(), 35);

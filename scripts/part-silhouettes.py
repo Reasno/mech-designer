@@ -10,7 +10,7 @@ TRIM = (1, 0, 2, 3, 5, 4)
 VIEWS = ((0, 0), (90, 0), (37, 18), (-145, 18))
 items = sum(json.loads((ROOT/'assets/data/parts.json').read_text())['slots'][:4], [])
 
-def meshes(filename):
+def raw_meshes(filename):
     data = (ROOT/'assets/models'/filename).read_bytes()
     assert data[:8] == b'MDK1' + struct.pack('<I', 30)
     pos, all_parts = 8, []
@@ -24,6 +24,10 @@ def meshes(filename):
             pos += 21*n
         all_parts.append(np.concatenate(verts).reshape(-1, 3, 3))
     assert pos == len(data)
+    return all_parts
+
+def meshes(filename):
+    all_parts = raw_meshes(filename)
     return [np.concatenate([m,all_parts[24+TRIM[i]]]) if i<6 else m for i,m in enumerate(all_parts[:24])]
 
 def render(mesh, yaw, pitch, size=112):
@@ -59,6 +63,9 @@ def sheet(images):
 def main():
     pairs=list(combinations(range(24),2))
     records=[{'parts':[items[i]['id'],items[j]['id']], 'iou':[]} for i,j in pairs]
+    raw_names=[p['id'] for p in items]+['trim:'+items[TRIM.index(i)]['id'] for i in range(6)]
+    raw_pairs=list(combinations(range(30),2))
+    raw_records=[{'parts':[raw_names[i],raw_names[j]],'iou':[]} for i,j in raw_pairs]
     for level,file in enumerate(['parts.bin','parts-lod1.bin','parts-lod2.bin']):
         pictures=[[render(mesh,*v) for v in VIEWS] for mesh in meshes(file)]
         if level==0:sheet(pictures)
@@ -66,8 +73,17 @@ def main():
         for r,(i,j) in zip(records,pairs):
             score=np.mean([(a & b).sum()/(a | b).sum() for a,b in zip(masks[i],masks[j])])
             r['iou'].append(round(float(score),4))
+        raw=raw_meshes(file)
+        for i in list(range(6))+list(range(24,30)):
+            views=[np.asarray(render(raw[i],*v))>0 for v in VIEWS]
+            if i<6:masks[i]=views
+            else:masks.append(views)
+        for r,(i,j) in zip(raw_records,raw_pairs):
+            score=np.mean([(a&b).sum()/(a|b).sum() for a,b in zip(masks[i],masks[j])])
+            r['iou'].append(round(float(score),4))
     records.sort(key=lambda r:-r['iou'][0])
-    (ROOT/'validation/part-silhouettes.json').write_text(json.dumps({'views':VIEWS,'resolution':112,'lod':['near','mid','far'],'pairs':records},separators=(',',':'))+'\n')
+    raw_records.sort(key=lambda r:-r['iou'][0])
+    (ROOT/'validation/part-silhouettes.json').write_text(json.dumps({'views':VIEWS,'resolution':112,'lod':['near','mid','far'],'pairs':records,'rawPairs':raw_records},separators=(',',':'))+'\n')
     print('Maximum near/mid/far:',[max(r['iou'][k] for r in records) for k in range(3)])
     for pair in [('core3','core4'),('arm0','arm1'),('base0','base1'),('drive4','drive5')]:
         print(pair,next(r['iou'] for r in records if tuple(r['parts'])==pair))

@@ -46,23 +46,35 @@ def profile(s,i):
             shell('Survey dish',0,.05,1.04,.22,.105,.026,2)
         if i==1:
             discard('shoulder','sternum','breastplate','swept-fin')
-            shell('Arrow cockpit',0,-.032,.70,.26,.38,.18,0,lean=.08)
+            stack('Arrow cockpit',[(0,-.119,.57,.020,.035),(0,-.088,.68,.097,.106),
+                  (0,-.044,.78,.139,.119),(0,.003,.84,.067,.070)],n=12,p=.47)
+            tube('Dorsal crest',(0,.035,.916),(0,.072,1.04),.033,.009,0)
             for k in (-1,1):tube('Swept spar',(k*.08,-.045,.72),(k*.40,.17,.85),.078,.009,0)
         if i==2:
             discard('Raised bib')
-            for k in (-1,1):tube('Recoil slide',(k*.045,-.10,.67),(k*.085,-.13,.81),.018,.022,2)
+            for k in (-1,1):
+                tube('Recoil slide',(k*.043,-.124,.648),(k*.060,-.131,.80),.019,.019,2)
+                shell('Slide stop',k*.043,-.124,.65,.048,.035,.031,1)
         if i==3:
             discard('shoulder','raised-keel')
-            shell('Battering shoulder',.26,-.012,.85,.22,.32,.29,0,lean=.09)
+            shell('Battering shoulder',.26,-.012,.883,.22,.32,.315,0,lean=.09)
             tube('Shoulder ridge',(.19,-.13,.87),(.31,.09,1.03),.06,.027,2)
         if i==4:
             discard('shoulder','sternum','visor-shell','breastplate','raised-keel')
-            shell('Ballast chest',0,0,.705,.39,.25,.27,1,taper=.74)
-            shell('Hood',0,-.025,.930,.23,.19,.14,1,lean=-.025)
+            # Outer shells share the livery's lacquer slot; graphite remains
+            # in the waist, hinges and shield rim as the mechanical frame.
+            shell('Ballast chest',0,0,.705,.39,.25,.27,0,taper=.74)
+            shell('Chest reveal',0,-.113,.585,.31,.035,.055,1)
+            shell('Hood',0,-.025,.930,.23,.19,.14,0,lean=-.025)
             for k,g in [(-1,'arm'),(1,'elbowR')]:
-                shell('Shoulder cap',k*.251,.009,.807,.124,.14,.098,1)
+                shell('Shoulder cap',k*.251,.009,.807,.124,.14,.098,0)
                 seawall_leaf(k,g)
-        if i==5:shell('Counterweight',0,.13,.53,.30,.12,.10,1)
+        if i==5:
+            shell('Counterweight',0,.13,.53,.30,.12,.10,1)
+            discard('Observation dome')
+            stack('Recessed cupola',[(0,.011,.751,.103,.080),(0,.011,.784,.102,.080),
+                   (0,.012,.823,.083,.064),(0,.015,.848,.048,.038)],n=16,p=.88)
+            shell('Cupola optic',0,-.063,.796,.078,.022,.024,3)
     if s==1 and i in (0,1):
         discard('foot','wheel','greave')
         for k in (-1,1):
@@ -75,15 +87,26 @@ def profile(s,i):
                 for a in range(3):
                     t=a*2*pi/3;tube('Wheel spoke',(x,0,.108),(x,.083*cos(t),.108+.083*sin(t)),.018,.014,2,g)
     if s==1 and i==5:
-        for o in cur.objects:
-            if o.name.startswith(('field','hover')):
-                for p in o.data.vertices:p.co.z+=.045
+        discard('field','hover')
+        for k in (-1,1):
+            g='legL' if k<0 else 'legR'
+            for y in (-.16,.16):
+                x=k*.209
+                stack('Float housing',[(x,y,.166,.063,.076),(x,y,.183,.099,.111),
+                      (x,y,.205,.100,.111),(x,y,.242,.073,.079),(x,y,.260,.031,.037)],0,g,n=12,p=.94)
+                tube('Field plate',(x,y,.163),(x,y,.161),.063,.056,3,g,12)
     if s==2 and i!=1:
         discard()
         shell('Back socket',0,.13,.72,.11,.11,.13,1)
         if i==0:
-            tube('Bell nozzle',(0,.14,.74),(0,.33,.69),.038,.115,0)
-            tube('Hot throat',(0,.329,.69),(0,.335,.688),.084,.082,3)
+            # Outer flare and a recessed, dark inner cone; keep the lip open.
+            rings=[(.14,.74,.038),(.26,.710,.080),(.33,.69,.115),(.33,.69,.092),(.21,.722,.031)]
+            n=12
+            verts=[(r*cos(2*pi*j/n),y,z+r*sin(2*pi*j/n)) for y,z,r in rings for j in range(n)]
+            for start,end,mat_id in [(0,2,0),(2,3,2),(3,4,1)]:
+                mesh('Nozzle wall',verts[start*n:(end+1)*n],[(k*n+j,(k+1)*n+j,(k+1)*n+(j+1)%n,k*n+(j+1)%n)
+                     for k in range(end-start) for j in range(n)],mat_id)
+            tube('Hot throat',(0,.207,.722),(0,.212,.722),.029,.029,3)
         if i==2:
             for k in (-1,1):
                 tube('Swivel axle',(0,.15,.72),(k*.13,.17,.72),.023,.028,2)
@@ -112,15 +135,42 @@ def profile(s,i):
                 xx=x+k*.061;z=.60+k*.024
                 tube('Independent barrel',(xx,-.16,z),(xx,-.33+k*.032,z),.031,.034,0,g)
                 tube('Emitter rim',(xx,-.33+k*.032,z),(xx,-.34+k*.032,z),.03,.026,2,g)
-        if i==4:hoop('Crescent cutter',(x,-.193,.582),(0,0,1),(0,1,0),.132,.084,.023,2,g,1.47*pi)
+        if i==4:
+            hoop('Crescent cutter',(x,-.193,.582),(0,0,1),(0,1,0),.132,.084,.023,2,g,1.47*pi)
+            for angle in (0,1.47*pi):
+                y=-.193+.107*sin(angle);z=.582+.107*cos(angle)
+                tube('Cutter insert',(x-.024,y,z),(x-.029,y,z),.014,.011,3,g,10)
     if s==3 and i==2:
-        for k in (-1,1):tube('Launch fork',(-.32+k*.048,-.10,.56),(-.32+k*.066,-.26,.62),.022,.009,0,'arm')
-        tube('Canted disc',(-.32,-.185,.579),(-.32,-.179,.600),.070,.063,2,'arm',16)
-        tube('Disc spindle',(-.32,-.180,.598),(-.32,-.175,.612),.024,.019,3,'arm')
+        for k in (-1,1):
+            tube('Launch fork',(-.32+k*.024,-.10,.55),(-.32+k*.046,-.244,.645),.026,.014,0,'arm')
+        a=Vector((-.32,-.184,.619));v=Vector((.79,.17,.59)).normalized()
+        tube('Canted disc',a-v*.014,a+v*.014,.080,.077,2,'arm',16)
+        tube('Disc spindle',a+v*.014,a+v*.024,.030,.021,1,'arm',12)
+    if s==3 and i==5:
+        discard('Cluster lens')
+        for y in (-.062,.015):
+            tube('Mount clevis',(-.304,y,.811),(-.312,y,.871),.015,.012,1,'pod')
+        tube('Mount bridge',(-.312,-.073,.873),(-.312,.026,.873),.022,.022,0,'pod')
+        for k in (-1,1):
+            for j in (-1,1):
+                x=-.304+k*.030;z=.775+j*.022
+                tube('Port ring',(x,-.092,z),(x,-.101,z),.020,.019,2,'pod',10)
+                tube('Port lens',(x,-.101,z),(x,-.103,z),.014,.014,3,'pod',10)
     if s==2 and i==1:
         for k in (-1,1):
-            hoop('Side intake',(k*.119,.094,.714),(0,1,0),(0,0,1),.041,.027,.011,2)
+            hoop('Side intake',(k*.158,.197,.704),(0,1,0),(0,0,1),.042,.028,.011,2)
     if s==4 and i==3:
-        discard();tube('Shoulder piston',(.23,.01,.78),(.32,.075,.93),.034,.052,2)
+        discard()
+        a=Vector((.23,.01,.78));b=Vector((.32,.075,.93))
+        tube('Piston stem',a,a.lerp(b,.55),.019,.019,2)
+        tube('Piston collar',a.lerp(b,.43),a.lerp(b,.55),.045,.045,2)
+        tube('Shoulder piston',a.lerp(b,.55),b,.032,.045,2)
     if s==4 and i==5:
         discard();hoop('Shield hinge',(.27,-.04,.78),(0,1,0),(0,0,1),.085,.049,.016,2)
+        for y in (-.083,.003):shell('Hinge lug',.268,y,.706,.029,.027,.035,2)
+    if s==4 and i==2:
+        tube('Buckler stud',(.296,0,.592),(.307,0,.592),.016,.012,2,'elbowR')
+    if s==4 and i==1:
+        tube('Wingtip edge',(.254,.055,.813),(.322,.097,.880),.012,.005,2)
+        skin('Wingtip extension',[(.255,.036,.81,.036,.012),(.282,.054,.836,.047,.013),
+             (.321,.089,.877,.012,.006)],3,n=10,axis=(1,0,0))

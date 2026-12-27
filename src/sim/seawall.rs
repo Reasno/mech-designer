@@ -74,7 +74,8 @@ mod tests {
         }
     }
     fn block(b: &mut Battle) {
-        b.advance(Some(input(true, false)));
+        // Hold past the 0.2 s tap-parry window so this helper tests ordinary block.
+        ticks(b, input(true, false), 13);
         assert!(!b.hit(1, 0, 70., 20));
         assert!(b.bots[0].shield_counter_ready());
     }
@@ -121,7 +122,7 @@ mod tests {
             let mut b = duel();
             b.bots[0].d.parts[0] = core;
             b.bots[0].fuel = fuel;
-            b.advance(Some(input(true, false)));
+            ticks(&mut b, input(true, false), 13);
             let hp = b.bots[0].hp;
             let p = b.bots[0].pos();
             b.hit_at(

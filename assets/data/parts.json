@@ -5,49 +5,49 @@
         "id": "core0",
         "name": "巡海侦舱",
         "cost": 300,
-        "hp": 470,
-        "armor": 2,
-        "turn": 260
+        "hp": 430,
+        "armor": 0,
+        "turn": 280
       },
       {
         "id": "core1",
         "name": "疾潮轻舱",
         "cost": 350,
-        "hp": 525,
-        "armor": 4,
-        "turn": 245
+        "hp": 485,
+        "armor": 3,
+        "turn": 265
       },
       {
         "id": "core2",
         "name": "破潮战舱",
         "cost": 400,
-        "hp": 565,
+        "hp": 560,
         "armor": 6,
-        "turn": 230
+        "turn": 235
       },
       {
         "id": "core3",
         "name": "铁肩攻舱",
         "cost": 450,
-        "hp": 610,
-        "armor": 8,
+        "hp": 600,
+        "armor": 9,
         "turn": 215
       },
       {
         "id": "core4",
         "name": "海堤盾舱",
         "cost": 500,
-        "hp": 645,
-        "armor": 10,
-        "turn": 200
+        "hp": 680,
+        "armor": 12,
+        "turn": 190
       },
       {
         "id": "core5",
         "name": "镇渊重舱",
         "cost": 600,
-        "hp": 710,
-        "armor": 13,
-        "turn": 175
+        "hp": 780,
+        "armor": 16,
+        "turn": 160
       }
     ],
     [
@@ -55,55 +55,55 @@
         "id": "base0",
         "name": "礁行滑靴",
         "cost": 300,
-        "speed": 4.8,
-        "step": 1.3,
+        "speed": 5.1,
+        "step": 1.45,
         "landing": 0.24,
-        "accel": 22
+        "accel": 24
       },
       {
         "id": "base1",
         "name": "疾行轮足",
         "cost": 350,
-        "speed": 5.5,
-        "step": 1.15,
+        "speed": 6.2,
+        "step": 1.2,
         "landing": 0.32,
-        "accel": 15
+        "accel": 13
       },
       {
         "id": "base2",
         "name": "破浪双足",
         "cost": 400,
-        "speed": 4.6,
-        "step": 1.45,
+        "speed": 4.7,
+        "step": 1.5,
         "landing": 0.22,
-        "accel": 25
+        "accel": 27
       },
       {
         "id": "base3",
         "name": "反曲跃足",
         "cost": 450,
-        "speed": 5,
-        "step": 1.85,
+        "speed": 5.2,
+        "step": 2.0,
         "landing": 0.29,
-        "accel": 24
+        "accel": 25
       },
       {
         "id": "base4",
         "name": "碾礁履带",
         "cost": 500,
-        "speed": 3.7,
-        "step": 0.9,
+        "speed": 3.4,
+        "step": 0.85,
         "landing": 0.18,
-        "accel": 18
+        "accel": 16
       },
       {
         "id": "base5",
         "name": "浮海联足",
         "cost": 600,
-        "speed": 4.7,
-        "step": 1.65,
+        "speed": 4.9,
+        "step": 1.75,
         "landing": 0.26,
-        "accel": 16
+        "accel": 15
       }
     ],
     [
@@ -111,27 +111,27 @@
         "id": "drive0",
         "name": "短焰喷推",
         "cost": 300,
-        "tank": 90,
-        "charge": 48,
-        "dash": 8.4,
+        "tank": 85,
+        "charge": 52,
+        "dash": 8.6,
         "rise_cost": 26
       },
       {
         "id": "drive1",
         "name": "快充涡轮",
         "cost": 350,
-        "tank": 80,
-        "charge": 68,
-        "dash": 8,
+        "tank": 75,
+        "charge": 78,
+        "dash": 8.2,
         "rise_cost": 28
       },
       {
         "id": "drive2",
         "name": "矢量喷推",
         "cost": 400,
-        "tank": 100,
-        "charge": 52,
-        "dash": 9.3,
+        "tank": 105,
+        "charge": 50,
+        "dash": 9.8,
         "rise_cost": 25
       },
       {
@@ -139,26 +139,26 @@
         "name": "升力涡扇",
         "cost": 450,
         "tank": 95,
-        "charge": 48,
-        "dash": 8.1,
-        "rise_cost": 18
+        "charge": 50,
+        "dash": 8.2,
+        "rise_cost": 14
       },
       {
         "id": "drive4",
         "name": "双脉引擎",
         "cost": 500,
-        "tank": 105,
-        "charge": 44,
-        "dash": 10.5,
+        "tank": 115,
+        "charge": 42,
+        "dash": 11.2,
         "rise_cost": 27
       },
       {
         "id": "drive5",
         "name": "长航堆芯",
         "cost": 600,
-        "tank": 130,
-        "charge": 40,
-        "dash": 9,
+        "tank": 150,
+        "charge": 36,
+        "dash": 9.2,
         "rise_cost": 23
       }
     ],
@@ -169,13 +169,13 @@
         "contact_width": 0.33,
         "name": "脉冲光枪",
         "cost": 300,
-        "damage": 56,
-        "cooldown": 0.44,
-        "sub_damage": 113,
-        "sub_cd": 1.8,
+        "damage": 52,
+        "cooldown": 0.42,
+        "sub_damage": 105,
+        "sub_cd": 1.7,
         "range": 14,
         "main": "点射",
-        "alt": "蓄发"
+        "alt": "蓄发迟滞"
       },
       {
         "id": "arm1",
@@ -183,9 +183,9 @@
         "contact_width": 0.33,
         "name": "双联速炮",
         "cost": 350,
-        "damage": 66,
+        "damage": 60,
         "cooldown": 0.56,
-        "sub_damage": 83,
+        "sub_damage": 80,
         "sub_cd": 1.35,
         "range": 12,
         "main": "短连射",
@@ -197,13 +197,13 @@
         "contact_width": 0.38,
         "name": "跳弹旋盘",
         "cost": 400,
-        "damage": 78,
-        "cooldown": 0.7,
-        "sub_damage": 101,
+        "damage": 84,
+        "cooldown": 0.72,
+        "sub_damage": 108,
         "sub_cd": 1.65,
         "range": 13,
-        "main": "弧射",
-        "alt": "反弹"
+        "main": "弧射迟滞",
+        "alt": "反弹迟滞"
       },
       {
         "id": "arm3",
@@ -211,13 +211,13 @@
         "contact_width": 0.33,
         "name": "裂甲束炮",
         "cost": 450,
-        "damage": 92,
-        "cooldown": 0.9,
-        "sub_damage": 121,
+        "damage": 104,
+        "cooldown": 0.95,
+        "sub_damage": 132,
         "sub_cd": 2.1,
-        "range": 19,
-        "main": "直束",
-        "alt": "扫束"
+        "range": 20,
+        "main": "直束迟滞",
+        "alt": "扫束迟滞"
       },
       {
         "id": "arm4",
@@ -225,13 +225,13 @@
         "contact_width": 0.33,
         "name": "回旋割刃",
         "cost": 500,
-        "damage": 84,
-        "cooldown": 0.82,
-        "sub_damage": 104,
+        "damage": 92,
+        "cooldown": 0.85,
+        "sub_damage": 112,
         "sub_cd": 1.9,
         "range": 11,
-        "main": "往返",
-        "alt": "滞留"
+        "main": "往返迟滞",
+        "alt": "滞留迟滞"
       },
       {
         "id": "arm5",
@@ -239,9 +239,9 @@
         "contact_width": 0.33,
         "name": "多联散炮",
         "cost": 600,
-        "damage": 65,
-        "cooldown": 1,
-        "sub_damage": 127,
+        "damage": 118,
+        "cooldown": 1.05,
+        "sub_damage": 140,
         "sub_cd": 2.4,
         "range": 15,
         "main": "远距展开",
@@ -254,7 +254,7 @@
         "name": "海墙截击",
         "cost": 300,
         "cooldown": 10,
-        "effect": "正面扇扫，截断飞弹",
+        "effect": "正面扇扫，截断飞弹并迟滞敌机",
         "windup": 0.24,
         "range": 3.6,
         "power": 162
@@ -264,7 +264,7 @@
         "name": "猎隼分袭",
         "cost": 350,
         "cooldown": 11,
-        "effect": "放出三架猎隼，切断追踪",
+        "effect": "放出三架猎隼，切断追踪并减速",
         "windup": 0.28,
         "range": 13,
         "power": 138
@@ -274,7 +274,7 @@
         "name": "断层贯射",
         "cost": 400,
         "cooldown": 13,
-        "effect": "沿标线贯穿，掩体可挡",
+        "effect": "沿标线贯穿，命中后大幅减速",
         "windup": 0.52,
         "range": 15,
         "power": 166
@@ -284,7 +284,7 @@
         "name": "深锚震击",
         "cost": 450,
         "cooldown": 12,
-        "effect": "标记落点，击中圈内敌机",
+        "effect": "标记落点，震击减速并短暂定身",
         "windup": 0.7,
         "range": 12,
         "power": 178
@@ -294,7 +294,7 @@
         "name": "堡垒护幕",
         "cost": 500,
         "cooldown": 14,
-        "effect": "先护自身，再护近处友机",
+        "effect": "先护自身，再护友机；护盾免疫减速定身",
         "windup": 0.22,
         "range": 3,
         "power": 185

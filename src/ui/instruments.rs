@@ -202,6 +202,12 @@ impl Ui {
             "防御崩溃".to_string()
         } else if me.shield_counter_ready() {
             "持盾 X 顶开".to_string()
+        } else if me.root > 0. {
+            "定身".to_string()
+        } else if me.slow > 0. {
+            "减速".to_string()
+        } else if me.parry_window() {
+            "弹反窗口".to_string()
         } else if me.act==Action::ShieldBash {
             "盾压反推".to_string()
         } else if me.counter > 0. && me.alive() {

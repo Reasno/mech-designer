@@ -50,6 +50,22 @@ impl Tournament {
         self.results[6].map(|result| result.winner)
     }
 
+    pub fn player_rank(&self) -> Option<char> {
+        let champion = self.champion()?;
+        if self.watch {
+            return None;
+        }
+        Some(if champion == 0 {
+            'S'
+        } else if self.results[4].is_some_and(|r| r.winner == 0) {
+            'A'
+        } else if self.results[0].is_some_and(|r| r.winner == 0) {
+            'B'
+        } else {
+            'C'
+        })
+    }
+
     pub fn record(&mut self, battle: &Battle, draw_lot: impl FnOnce() -> usize) {
         let game = self.next().expect("an unresolved tournament matchup");
         let pair = self.pairing(game).unwrap();

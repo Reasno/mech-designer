@@ -540,6 +540,17 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
         if b.anchored() {
             pen.arc(add(p,[0.,-0.58,0.]),0.54,0.06,b.yaw,TAU,14,BR,0.85);
         }
+        if b.root > 0. {
+            let foot = add(p, [0., -0.60, 0.]);
+            for k in 0..4 {
+                pen.arc(foot, 0.46, 0.045, b.phase * 2. + k as f32 * PI * 0.5, 0.72, 6, 0xffc857, 0.9);
+            }
+        } else if b.slow > 0. {
+            pen.arc(add(p, [0., -0.60, 0.]), 0.44, 0.035, b.phase, TAU * 0.82, 16, 0x62d8ff, 0.8);
+        }
+        if b.parry_window() {
+            pen.arc(add(p, [0., 0.10, 0.]), 0.72, 0.05, b.phase, TAU, 18, 0xfff0a8, 0.95);
+        }
         if b.act == Action::Melee {
             pen.cut(b);
         }

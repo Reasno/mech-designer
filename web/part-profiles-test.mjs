@@ -1,4 +1,4 @@
-// Exercise public candidate trials for every chassis, base and drive without equipping.
+// Exercise public candidate trials for all four physical equipment slots without equipping.
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -14,7 +14,7 @@ try {
     const tap=async key=>{await page.keyboard.down(key);await page.waitForTimeout(85);await page.keyboard.up(key);await page.waitForTimeout(85)};
     await page.goto(url+'?playtest=1');await at('Desk');
     const initial=await page.evaluate(()=>mechState.visual);
-    for(let slot=0;slot<3;slot++){
+    for(let slot=0;slot<4;slot++){
         if(slot)await tap('ArrowDown');
         await tap('Enter');await at('Parts');
         const seen=new Set();

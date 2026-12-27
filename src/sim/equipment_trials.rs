@@ -1,0 +1,329 @@
+use super::*;
+
+// Same measured action in each roster size; isolate equipment from AI decisions.
+fn rig(parts: [u8; 5], duo: bool) -> Battle {
+    let mut roster = vec![Design::default(); if duo { 4 } else { 2 }];
+    roster[0].parts = parts;
+    let mut b = Battle::new(0, roster, 14);
+    b.drill = true;
+    let target = b.bots[0].target;
+    for (i, u) in b.bots.iter_mut().enumerate() {
+        (u.x, u.z) = if i == 0 {
+            (0., -4.)
+        } else if i == target {
+            (0., 4.)
+        } else {
+            (9., 6. + i as f32)
+        };
+        u.protect = 0.;
+    }
+    b
+}
+fn run(b: &mut Battle, cmd: Cmd, n: usize) {
+    for _ in 0..n {
+        b.advance(Some(cmd))
+    }
+}
+#[test]
+fn core_signature_is_available_without_a_wingman() {
+    for duo in [false, true] {
+        let mut b = rig([0, 2, 0, 0, 0], duo);
+        let j = b.bots[0].target;
+        b.bots[0].x = 3.;
+        b.bots[0].z = 4.;
+        b.bots[j].yaw = 0.;
+        // Keep the opponent fixed in its original facing for the scanning pass.
+        for _ in 0..18 {
+            b.bots[j].yaw = 0.;
+            b.advance(Some(Cmd::default()));
+        }
+        assert!(b.bots[0].survey_lock());
+        b.bots[0].z = -4.;
+        b.bots[0].x = 0.;
+        b.bots[j].yaw = 0.;
+        b.advance(Some(Cmd::default()));
+        assert!(!b.bots[0].survey_lock());
+        let mut b = rig([1, 2, 0, 0, 0], duo);
+        b.bots[0].x = -1.1;
+        b.bots[0].z = 4.;
+        b.bots[j].yaw = 0.;
+        b.advance(Some(Cmd {
+            x: 1.,
+            ..Default::default()
+        }));
+        b.bots[j].yaw = 0.;
+        b.bots[0].x = 1.1;
+        b.advance(Some(Cmd {
+            x: 1.,
+            ..Default::default()
+        }));
+        assert!(b.bots[0].equipment.brake > 0.);
+        let mut b = rig([2, 2, 0, 0, 0], duo);
+        b.fire(0, false);
+        let old = b.bots[0].cd[0];
+        b.fire(0, true);
+        assert!((old - b.bots[0].cd[0] - 0.18).abs() < 0.001);
+        let mut b = rig([3, 2, 0, 0, 0], duo);
+        b.bots[j].x = 0.52;
+        b.bots[j].z = -3.6;
+        let x = b.bots[j].x;
+        b.advance(Some(Cmd {
+            dash: true,
+            z: 1.,
+            ..Default::default()
+        }));
+        assert!(b.bots[j].x > x + 0.5);
+        for core in [4, 5] {
+            let mut b = rig([core, 2, 0, 0, 0], duo);
+            run(&mut b, Cmd::default(), 36);
+            if core == 5 {
+                assert!(b.bots[0].anchored());
+                b.hit(j, 0, 70., 17);
+                assert_eq!(b.bots[0].vz, 0.);
+            } else {
+                b.advance(Some(Cmd {
+                    guard: true,
+                    ..Default::default()
+                }));
+                b.hit(j, 0, 70., 17);
+                b.advance(Some(Cmd {
+                    guard: true,
+                    melee: true,
+                    ..Default::default()
+                }));
+                assert_eq!(b.bots[0].act, Action::ShieldBash);
+            }
+        }
+    }
+}
+#[test]
+fn six_bases_change_the_response_to_movement_in_both_modes() {
+    let forward = Cmd {
+        z: 1.,
+        ..Default::default()
+    };
+    for duo in [false, true] {
+        for k in 0..6 {
+            let mut b = rig([2, k, 0, 0, 0], duo);
+            match k {
+                0 => {
+                    b.advance(Some(Cmd {
+                        step: true,
+                        x: 1.,
+                        ..Default::default()
+                    }));
+                    run(&mut b, Cmd::default(), 13);
+                    assert!(b.bots[0].vx.abs() > 3.);
+                }
+                1 => {
+                    run(&mut b, forward, 40);
+                    assert!(b.bots[0].vz > 5.5);
+                    let rolling = b.bots[0].vz;
+                    run(
+                        &mut b,
+                        Cmd {
+                            x: 1.,
+                            ..Default::default()
+                        },
+                        6,
+                    );
+                    assert!(b.bots[0].vx.hypot(b.bots[0].vz) < rolling * 0.9);
+                }
+                2 => {
+                    run(&mut b, forward, 12);
+                    b.advance(Some(Cmd::default()));
+                    assert_eq!(b.bots[0].vz, 0.);
+                }
+                3 => {
+                    b.bots[0].y = 0.06;
+                    b.bots[0].vy = -5.;
+                    b.advance(Some(Cmd::default()));
+                    b.advance(Some(Cmd {
+                        jump: true,
+                        ..Default::default()
+                    }));
+                    assert!(b.bots[0].vy > 7.);
+                }
+                4 => {
+                    run(&mut b, forward, 24);
+                    run(
+                        &mut b,
+                        Cmd {
+                            z: -1.,
+                            ..Default::default()
+                        },
+                        5,
+                    );
+                    assert!(b.bots[0].vz > 0.);
+                }
+                _ => {
+                    b.bots[0].y = 2.;
+                    b.bots[0].vy = -3.;
+                    b.advance(Some(Cmd::default()));
+                    assert!(b.bots[0].vy >= -1.81);
+                    run(
+                        &mut b,
+                        Cmd {
+                            guard: true,
+                            ..Default::default()
+                        },
+                        8,
+                    );
+                    assert!(b.bots[0].vy < -3.);
+                }
+            }
+        }
+    }
+}
+#[test]
+fn six_drives_change_boost_or_recharge_in_both_modes() {
+    let boost = Cmd {
+        dash: true,
+        z: 1.,
+        ..Default::default()
+    };
+    for duo in [false, true] {
+        for k in 0..6 {
+            let mut b = rig([2, 2, k, 0, 0], duo);
+            match k {
+                0 => {
+                    b.advance(Some(boost));
+                    run(&mut b, Cmd::default(), 12);
+                    assert_eq!(b.bots[0].act, Action::Idle);
+                }
+                1 => {
+                    b.bots[0].fuel = 1.;
+                    run(&mut b, Cmd::default(), 21);
+                    let f = b.bots[0].fuel;
+                    b.advance(Some(Cmd::default()));
+                    assert!(b.bots[0].fuel - f > 68. * DT);
+                }
+                2 => {
+                    b.advance(Some(boost));
+                    b.advance(Some(Cmd {
+                        x: 1.,
+                        ..Default::default()
+                    }));
+                    assert!(b.bots[0].dz.abs() < 0.01);
+                }
+                3 => {
+                    b.bots[0].y = 2.;
+                    b.advance(Some(Cmd {
+                        rise: true,
+                        ..Default::default()
+                    }));
+                    let y = b.bots[0].y;
+                    run(&mut b, Cmd::default(), 6);
+                    assert!((b.bots[0].y - y).abs() < 0.01);
+                }
+                4 => {
+                    b.advance(Some(boost));
+                    run(&mut b, Cmd::default(), 12);
+                    b.advance(Some(Cmd {
+                        jump: true,
+                        x: 1.,
+                        ..Default::default()
+                    }));
+                    assert_eq!(b.bots[0].act, Action::Dash);
+                    assert!(b.bots[0].dx.abs() > 0.9);
+                }
+                _ => {
+                    b.advance(Some(boost));
+                    run(
+                        &mut b,
+                        Cmd {
+                            rise: true,
+                            ..Default::default()
+                        },
+                        38,
+                    );
+                    assert_eq!(b.bots[0].act, Action::Dash);
+                    assert!(b.bots[0].equipment.spool > 0.5 && b.bots[0].y < 0.01);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod parry_and_control {
+    use super::*;
+
+    fn close() -> Battle {
+        let mut b = rig([4, 2, 0, 0, 4], false);
+        b.bots[0].z = -0.7;
+        b.bots[1].z = 0.7;
+        b
+    }
+
+    #[test]
+    fn tap_parry_negates_damage_and_staggers_attacker() {
+        let mut b = close();
+        b.advance(Some(Cmd {
+            guard: true,
+            ..Default::default()
+        }));
+        assert!(b.bots[0].parry_window());
+        let hp = b.bots[0].hp;
+        assert!(!b.hit(1, 0, 70., 1));
+        assert_eq!(b.bots[0].hp, hp);
+        assert!(b.bots[0].counter > 0.);
+        b.advance(Some(Cmd::default()));
+        assert_eq!(b.bots[1].act, Action::Stagger);
+        assert_eq!(b.fx.last().unwrap().kind, ImpactKind::Parry);
+    }
+
+    #[test]
+    fn held_guard_past_the_window_is_only_an_ordinary_block() {
+        // Medium core still takes a small chip; heavy cores take zero.
+        let mut b = rig([2, 2, 0, 0, 4], false);
+        b.bots[0].z = -0.7;
+        b.bots[1].z = 0.7;
+        run(
+            &mut b,
+            Cmd {
+                guard: true,
+                ..Default::default()
+            },
+            13,
+        );
+        assert!(!b.bots[0].parry_window());
+        let hp = b.bots[0].hp;
+        assert!(!b.hit(1, 0, 70., 1));
+        assert!(hp - b.bots[0].hp > 0);
+        assert_eq!(b.fx.last().unwrap().kind, ImpactKind::Block);
+    }
+
+    #[test]
+    fn anchor_slam_roots_and_slow_fields_come_from_heavy_weapons() {
+        let mut b = rig([2, 2, 0, 0, 3], false);
+        b.apply_kit_control(3, 1, 0);
+        assert!(b.bots[1].root <= 0.);
+        assert!(b.bots[1].slow > 0.);
+        b.apply_kit_control(3, 1, 1);
+        assert!(b.bots[1].root > 0.4);
+        let z = b.bots[1].z;
+        run(&mut b, Cmd { z: 1., ..Default::default() }, 12);
+        assert!((b.bots[1].z - z).abs() < 0.01);
+
+        let mut gun = rig([2, 2, 0, 3, 2], false);
+        gun.fire(0, false);
+        assert!(gun.shots[0].slow_time > 0.);
+        gun.bots[1].shield = 100.;
+        gun.bots[1].apply_slow(1., 0.5);
+        assert_eq!(gun.bots[1].slow, 0.);
+    }
+
+    #[test]
+    fn death_interrupts_active_burst_and_overdrive() {
+        let mut b = rig([2, 2, 0, 0, 0], false);
+        b.bots[1].burst = 6.;
+        b.bots[1].overdrive = 4.;
+        b.bots[1].meter = 100.;
+        b.bots[1].hp = 1;
+        assert!(b.hit(0, 1, 999., 1));
+        assert_eq!(b.bots[1].burst, 0.);
+        assert_eq!(b.bots[1].overdrive, 0.);
+        assert_eq!(b.bots[1].meter, 0.);
+    }
+}

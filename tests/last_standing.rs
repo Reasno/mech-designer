@@ -49,6 +49,36 @@ fn eliminated_player_can_switch_views_and_a_full_wipe_has_no_winner() {
 }
 
 #[test]
+fn survival_livery_requires_a_player_win_and_at_least_one_knockout() {
+    for (watch, winner, knockouts, rank) in [
+        (false, 0, 1, Some('S')),
+        (false, 0, 0, Some('A')),
+        (false, 2, 2, Some('A')),
+        (false, 2, 1, Some('B')),
+        (false, 2, 0, Some('C')),
+        (true, 0, 3, None),
+    ] {
+        let mut game = Game::new(Garage::default(), 42);
+        game.mode = MatchMode::LastStanding;
+        game.watch = watch;
+        game.start();
+        let b = game.battle.as_mut().unwrap();
+        for (i, bot) in b.bots.iter_mut().enumerate() {
+            if i != winner {
+                bot.hp = 0;
+            }
+        }
+        b.bots[0].kills = knockouts;
+        b.settle();
+        game.simulate(Cmd::default());
+        assert_eq!(game.battle.as_ref().unwrap().last_standing_rank(), rank);
+        assert_eq!(game.garage.unlocked.len(), usize::from(rank == Some('S')));
+        assert_eq!(game.reward, game.garage.unlocked.first().copied());
+        assert_eq!(game.dirty, game.reward.is_some());
+    }
+}
+
+#[test]
 fn overtime_reduces_durability_without_awarding_a_score_win() {
     let mut battle = Battle::last_standing(0, std::array::from_fn(|_| Design::default()), 73);
     battle.tick = LAST_STANDING_OVERTIME + 29;

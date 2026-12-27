@@ -248,7 +248,7 @@ impl Ui {
         }
         self.rect(432, 213, 10, 19, panel);
         self.centered(437, 270, "未解锁", 4, gold);
-        self.centered(437, 310, "选择「玩家驾驶」参加 1v1 或 2v2", 1, 0xc3d0bd);
+        self.centered(437, 310, "选择「玩家驾驶」参赛", 1, 0xc3d0bd);
         self.centered(437, 335, "取得 S 级可随机解锁", 1, 0xc3d0bd);
     }
     pub fn draw(&self, g: &Game, now: f32) {

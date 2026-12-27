@@ -459,6 +459,9 @@ impl App {
                 state["action"] = format!("{:?}", me.act).into();
                 state["guarding"] = me.guard.into();
                 state["shieldCounter"] = me.shield_counter_ready().into();
+                state["slow"] = me.slow.into();
+                state["root"] = me.root.into();
+                state["parry"] = me.parry_window().into();
                 state["burstKind"] = me.d.burst_kind().name().into();
                 state["burst"] = (me.burst > 0.).into();
                 state["burstTime"] = me.burst.into();
