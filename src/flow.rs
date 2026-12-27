@@ -967,17 +967,27 @@ impl Game {
                 let slots = self.active_slots();
                 let first = self.lineup_row();
                 let end = first + slots.len();
-                // Every direction moves the selection; L1/R1 or the right
-                // stick's horizontal axis changes the highlighted option.
+                // Every direction moves the selection.
                 self.row = mv(self.row, v + h, end + 1);
                 if k.b {
                     self.go(Page::Desk)
                 } else if k.start || (k.a && self.row == end) {
                     self.start()
                 } else {
-                    let bump = i32::from(k.r) - i32::from(k.l)
-                        + i32::from(k.rs_right) - i32::from(k.rs_left);
-                    let step = if bump != 0 { bump } else if k.a { 1 } else { 0 };
+                    // L1/R1 always cycle the match mode, independent of focus.
+                    let mode_step = i32::from(k.r) - i32::from(k.l);
+                    if mode_step != 0 {
+                        self.mode = MatchMode::ALL[mv(self.mode as usize, mode_step, MatchMode::ALL.len())];
+                        let slots = self.active_slots();
+                        let end = self.lineup_row() + slots.len();
+                        self.row = self.row.min(end);
+                    }
+                    // A or the right stick changes the highlighted option.
+                    let slots = self.active_slots();
+                    let first = self.lineup_row();
+                    let end = first + slots.len();
+                    let rs_step = i32::from(k.rs_right) - i32::from(k.rs_left);
+                    let step = if rs_step != 0 { rs_step } else if k.a { 1 } else { 0 };
                     if step != 0 || k.y {
                         if self.row == 0 && !k.y {
                             self.mode = MatchMode::ALL[mv(self.mode as usize, step, MatchMode::ALL.len())]
@@ -1463,17 +1473,17 @@ mod name_tests {
         g.go(Page::Brief);
         assert_eq!((g.source_name(0), g.source_name(2)), ("工作台", "随机"));
 
-        let right = Key { r: true, ..Key::default() };
+        let cycle = Key { a: true, ..Key::default() };
         g.row = g.lineup_row() + 1;
-        g.input(right);
+        g.input(cycle);
         assert_eq!(g.lineup[2].name, BENCH_BATTLE_NAME);
         assert_eq!(g.lineup[2].parts, g.designer.parts);
         assert_eq!(g.source_name(2), "工作台");
-        g.input(right);
+        g.input(cycle);
         assert_eq!(g.sources[2], LineupSource::Hangar(first));
-        g.input(right);
+        g.input(cycle);
         assert_eq!(g.lineup[2], saved);
-        g.input(right);
+        g.input(cycle);
         assert_eq!(g.source_name(2), "随机");
 
         g.pick(2, LineupSource::Hangar(second));
@@ -1487,7 +1497,7 @@ mod name_tests {
     }
 
     #[test]
-    fn brief_directions_move_selection_and_bumpers_or_right_stick_change_values() {
+    fn brief_directions_move_selection_bumpers_change_mode_and_a_or_stick_change_focus() {
         let mut g = Game::new(Garage::default(), 17);
         g.mode = MatchMode::Duel;
         g.go(Page::Brief);
@@ -1509,44 +1519,77 @@ mod name_tests {
         g.input(Key { right: true, ..Key::default() });
         assert_eq!(g.row, 0);
 
-        // Left/right no longer change values while moving focus.
+        // Direction keys never change values while moving focus.
         assert_eq!(g.mode, MatchMode::Duel);
         assert_eq!(g.map, 0);
         assert!(!g.watch);
 
-        // R1 and the right stick step the highlighted option forward.
-        g.input(Key { r: true, ..Key::default() });
-        assert_eq!(g.mode, MatchMode::Duo);
-        g.input(Key { rs_right: true, ..Key::default() });
-        assert_eq!(g.mode, MatchMode::Tournament);
-        // L1 and the right stick step back.
-        g.input(Key { l: true, ..Key::default() });
-        assert_eq!(g.mode, MatchMode::Duo);
-        g.input(Key { rs_left: true, ..Key::default() });
-        assert_eq!(g.mode, MatchMode::Duel);
-
-        // The map row changes with the bumpers as well.
+        // L1/R1 always cycle the match mode even when focus is on another row.
         g.row = 1;
         g.input(Key { r: true, ..Key::default() });
-        assert_eq!(g.map, 1);
-        g.input(Key { rs_right: true, ..Key::default() });
-        assert_eq!(g.map, 2);
-        g.input(Key { l: true, ..Key::default() });
-        assert_eq!(g.map, 1);
-
-        // The driver toggle flips once per bumper/stick press.
+        assert_eq!(g.mode, MatchMode::Duo);
+        assert_eq!(g.row, 1);
+        assert_eq!(g.map, 0);
         g.row = 2;
-        g.input(Key { r: true, ..Key::default() });
-        assert!(g.watch);
-        g.input(Key { rs_left: true, ..Key::default() });
+        g.input(Key { l: true, ..Key::default() });
+        assert_eq!(g.mode, MatchMode::Duel);
         assert!(!g.watch);
 
-        // A on a slot still cycles its source; direction keys only move.
-        g.row = first + 1;
-        let source = g.sources[2];
+        // Cycling into the tutorial hides rows; the cursor clamps to the
+        // valid action row instead of pointing at a hidden slot.
+        g.row = 2;
+        g.input(Key { l: true, ..Key::default() }); // Duel -> Training
+        g.input(Key { l: true, ..Key::default() }); // Training -> Tutorial
+        assert_eq!(g.mode, MatchMode::Tutorial);
+        assert_eq!(g.row, 1);
+        g.input(Key { r: true, ..Key::default() });
+        assert_eq!(g.mode, MatchMode::Training);
+        assert_eq!(g.row, 1);
+
+        // Right stick changes the highlighted map option, not the mode.
+        g.row = 1;
+        g.input(Key { rs_right: true, ..Key::default() });
+        assert_eq!(g.map, 1);
+        assert_eq!(g.mode, MatchMode::Training);
+        g.input(Key { rs_right: true, ..Key::default() });
+        assert_eq!(g.map, 2);
+        g.input(Key { rs_left: true, ..Key::default() });
+        assert_eq!(g.map, 1);
+
+        // A changes the highlighted map option as well.
         g.input(Key { a: true, ..Key::default() });
-        assert_ne!(g.sources[2], source);
+        assert_eq!(g.map, 2);
+
+        // Bumpers keep cycling the mode while the map row has focus.
+        g.input(Key { r: true, ..Key::default() }); // Training -> Duel
+        assert_eq!(g.mode, MatchMode::Duel);
+        assert_eq!(g.row, 1);
+        assert_eq!(g.map, 2);
+
+        // The driver toggle flips once per A/right-stick press.
+        g.row = 2;
+        g.input(Key { rs_right: true, ..Key::default() });
+        assert!(g.watch);
+        g.input(Key { a: true, ..Key::default() });
+        assert!(!g.watch);
+
+        // Right stick on the mode row cycles the mode.
+        g.row = 0;
+        g.input(Key { rs_right: true, ..Key::default() });
+        assert_eq!(g.mode, MatchMode::Duo); // Duel -> Duo
+
+        // A on a slot cycles its source; bumpers still cycle mode, and
+        // direction keys only move the cursor.
+        g.row = first + 1;
+        let slot = g.active_slots()[g.row - first];
+        let source = g.sources[slot];
+        g.input(Key { a: true, ..Key::default() });
+        assert_ne!(g.sources[slot], source);
         assert_eq!(g.row, first + 1);
+        let cycled = g.sources[slot];
+        g.input(Key { r: true, ..Key::default() });
+        assert_eq!(g.mode, MatchMode::Tournament);
+        assert_eq!(g.sources[slot], cycled);
         g.input(Key { right: true, ..Key::default() });
         assert_eq!(g.row, first + 2);
     }

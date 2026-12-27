@@ -98,8 +98,8 @@ impl Ui {
             _ => "出击",
         };
         self.line(20, 403, 600, action, g.row == first + slots.len(), 33);
-        self.foot(if tutorial { "上下左右 选择    L1/R1 切换赛制    START 开始    B 返回" }
-            else { "上下左右 选择    L1/R1 切换    Y 抽取    START 开始    B 返回" });
+        self.foot(if tutorial { "上下左右 选择    A/右摇杆 切换    L1/R1 赛制    START 开始    B 返回" }
+            else { "上下左右 选择    A/右摇杆 切换    L1/R1 赛制    Y 抽取    START 开始    B 返回" });
     }
 
     pub(super) fn last_standing_results(&self, g: &Game, b: &Battle) {

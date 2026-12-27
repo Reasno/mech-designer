@@ -54,7 +54,7 @@ try {
     await setup();
     await tap('ArrowDown');
     await tap('ArrowDown');
-    await tap('KeyE');
+    await tap('Space');
     await start(true);
     await tap('KeyE');
     assert.equal((await state()).focus, 1);

@@ -37,7 +37,7 @@ try {
         assert.equal((await state()).mode, mode);
         if (watch) {
             await tap('ArrowDown', 2);
-            await tap('KeyE');
+            await tap('Space');
         }
         assert.equal((await state()).watch, watch);
     };
