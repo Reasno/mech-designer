@@ -1,5 +1,6 @@
 use crate::parts::{Design, LIVERIES, Rng, valid_name};
 use serde::{Deserialize, Serialize};
+pub const CAPACITY: usize = 24;
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Entry {
     pub id: u32,
@@ -10,7 +11,6 @@ pub struct Garage {
     schema: u8,
     next: u32,
     pub entries: Vec<Entry>,
-    pub seen: Vec<u8>,
     #[serde(default)]
     pub unlocked: Vec<u8>,
 }
@@ -20,7 +20,6 @@ impl Default for Garage {
             schema: 1,
             next: 1,
             entries: vec![],
-            seen: vec![0; 972],
             unlocked: vec![],
         }
     }
@@ -34,12 +33,11 @@ impl Garage {
         let mut ids = std::collections::HashSet::new();
         let mut paints = std::collections::HashSet::new();
         (a.schema == 1
-            && a.seen.len() == 972
             && a.unlocked.len() <= LIVERIES.len() - 1
             && a.unlocked
                 .iter()
                 .all(|i| (*i as usize) < LIVERIES.len() && *i != 0 && paints.insert(*i))
-            && a.entries.len() <= 24
+            && a.entries.len() <= CAPACITY
             && a.entries
                 .iter()
                 .all(|e| e.id > 0 && e.id < a.next && e.design.valid() && ids.insert(e.id)))
@@ -75,27 +73,12 @@ impl Garage {
             }
             return Err("机位不存在");
         }
-        if self.entries.len() >= 24 {
-            return Err("机库已满，请选择替换机位");
+        if self.entries.len() >= CAPACITY {
+            return Err("机库已满，请先删除一个设计");
         }
         let id = self.next;
         self.next = self.next.checked_add(1).ok_or("机位编号已满")?;
         self.entries.push(Entry { id, design: d });
         Ok(id)
-    }
-    pub fn discover(&mut self, d: &Design) {
-        let n = d.code();
-        self.seen[n / 8] |= 1 << (n % 8)
-    }
-    pub fn catalog(&self) -> Vec<usize> {
-        self.seen
-            .iter()
-            .enumerate()
-            .flat_map(|(i, b)| {
-                (0..8)
-                    .filter(move |p| b & (1 << p) != 0)
-                    .map(move |p| 8 * i + p)
-            })
-            .collect()
     }
 }

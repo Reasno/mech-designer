@@ -119,7 +119,7 @@ pub fn draw(
         if !results
             && !matches!(
                 g.page,
-                Page::Desk | Page::Parts | Page::Paint | Page::Library | Page::Codex | Page::Confirm
+                Page::Desk | Page::Parts | Page::Paint | Page::Library | Page::Confirm
             )
         {
             return;
@@ -158,6 +158,9 @@ pub fn draw(
         }
         if let Some(b) = preview {
             technique_preview(b, m);
+            return;
+        }
+        if g.page == Page::Paint && !g.garage.owns(g.paint as u8) {
             return;
         }
         unsafe {
@@ -304,11 +307,11 @@ pub fn draw(
     for (i, u) in b.bots.iter().enumerate() {
         if let Some(shot) = &g.finish {
             let (subject, impact) = finish::subject(shot);
-            if i != subject && !u.alive() { continue; }
+            if i != subject && (!impact || !u.alive()) { continue; }
             let y = if i == subject { finish::height(b, u, shot, impact) } else { u.y };
             let floor = arena::floor(b.map, u.x, u.z, y);
             crate::duel_stage::contact(u.x, floor, u.z, y - floor);
-            let pose = if i == subject { finish::pose(u, shot, impact) } else { Pose::default() };
+            let pose = if i == subject { finish::pose(b, u, shot, impact) } else { Pose::default() };
             m.optics(u.team != a.team, [0.; 4]);
             m.mech(&u.d, u.x, y, u.z, u.yaw, pose, usize::from(i != subject));
             continue;

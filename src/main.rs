@@ -334,11 +334,10 @@ impl App {
             && (self.frames % 4 == 0 || (self.bench.is_none() && self.g.page == Page::Fight))
         {
             let b = self.g.battle.as_ref();
-            let state = serde_json::json!({"page":format!("{:?}",self.g.page),"row":self.g.row,"frame":self.frames,"map":self.g.map,"duo":self.g.mode == MatchMode::Duo,"bank":b.map(|q|q.bank),"tick":b.map(|q|q.tick),"hp":b.map(|q|q.bots[0].hp),"target":b.map(|q|q.bots[0].target),"x":b.map(|q|q.bots[0].x),"entries":self.g.garage.entries.len(),"known":self.g.garage.catalog().len(),"unlocked":self.g.garage.unlocked.len(),"livery":self.g.designer.livery,"reward":self.g.reward,"vertices":self.models.vertices,"draws":self.models.draws});
+            let state = serde_json::json!({"page":format!("{:?}",self.g.page),"row":self.g.row,"frame":self.frames,"map":self.g.map,"duo":self.g.mode == MatchMode::Duo,"bank":b.map(|q|q.bank),"tick":b.map(|q|q.tick),"hp":b.map(|q|q.bots[0].hp),"target":b.map(|q|q.bots[0].target),"x":b.map(|q|q.bots[0].x),"entries":self.g.garage.entries.len(),"unlocked":self.g.garage.unlocked.len(),"livery":self.g.designer.livery,"reward":self.g.reward,"vertices":self.models.vertices,"draws":self.models.draws});
             let mut state = state;
             state["mode"] = format!("{:?}", self.g.mode).into();
             state["paused"] = (self.g.page == Page::Pause).into();
-            state["resultCount"] = self.g.result_count().into();
             state["camera"] = serde_json::json!([self.g.view, self.g.pitch]);
             if let Some(shot) = &self.g.finish {
                 state["finish"] = serde_json::json!([shot.ticks, shot.hero, shot.impact.is_some() as u8]);
@@ -521,18 +520,23 @@ fn main() {
         g.debug_spectate_results();
     }
     if args.iter().any(|s| s == "--playtest")
-        && let Some(mode) = args
+        && let Some(variant) = args
             .iter()
             .find_map(|s| s.strip_prefix("--playtest-finish=")?.parse::<usize>().ok())
-            .and_then(|i| [MatchMode::Duel, MatchMode::Duo, MatchMode::Spectate].get(i).copied())
+            .filter(|&i| i < 4)
     {
         use mech_designer::sim::{Impact, ImpactKind, Outcome};
-        g.mode = mode;
+        g.mode = [MatchMode::Duel, MatchMode::Duo, MatchMode::Spectate, MatchMode::Duel][variant];
         g.map = 0;
+        g.lineup[0] = mech_designer::parts::DB.presets[variant % 3].clone();
+        if variant == 3 {
+            g.lineup[0].parts[1] = 5;
+        }
         g.start();
         let b = g.battle.as_mut().unwrap();
         let victim = b.bots.iter().position(|u| u.team == 1).unwrap();
         b.bots[victim].hp = 0;
+        b.bank = [4180, 0];
         b.outcome = Some(Outcome::Winner(0));
         b.fx.push(Impact { pair: Some((0, victim)), p: b.bots[victim].pos(), dir: [0., 0., 1.],
             kind: ImpactKind::Break, team: 0, born: b.tick, seed: 16 });

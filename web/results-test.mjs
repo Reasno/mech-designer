@@ -24,29 +24,30 @@ try {
         await page.waitForTimeout(90);
     };
     const shot = label => page.screenshot({ path: path.join(out, label + '.png') });
-    for (const [i, mode] of ['Duel', 'Duo', 'Spectate'].entries()) {
+    const variants = [['Duel', 'Light'], ['Duo', 'Line'], ['Spectate', 'Heavy'], ['Duel', 'Hover']];
+    for (const [i, [mode, label]] of variants.entries()) {
         await page.goto(url + '?playtest=1&finish=' + i);
         await at('Finish');
         const start = await state();
         assert.equal(start.mode, mode);
         assert.equal(start.finish[2], 1);
-        await shot(mode + '-impact');
+        await shot(label + '-impact');
         await page.keyboard.down('Space');
         await tap('KeyJ');
         await page.keyboard.down('KeyP');
         await page.waitForFunction(() => mechState.finish?.[0] >= 55);
         assert.equal((await state()).tick, start.tick);
-        await shot(mode + '-pose');
+        await shot(label + '-pose');
         await page.waitForFunction(() => mechState.finish?.[0] === 126);
         await page.waitForTimeout(300);
         assert.equal((await state()).page, 'Finish', 'Start held through the animation must not open results');
-        await shot(mode + '-prompt');
+        await shot(label + '-prompt');
         await page.keyboard.up('KeyP');
         const releasedAt = (await state()).frame;
         await page.waitForFunction(frame => mechState.frame > frame, releasedAt);
         await tap('KeyP');
         await at('Results');
-        await shot(mode + '-menu');
+        await shot(label + '-menu');
         await tap('KeyJ');
         await at('Desk');
         await page.keyboard.up('Space');
@@ -65,7 +66,7 @@ try {
     await tap('KeyQ');
     assert.equal((await state()).focus, 3, 'L1 wraps to the last living bot');
     assert.deepEqual(errors, []);
-    console.log('PASS: three full cinematic sequences, fresh Start to open results, one-step rematch and L1/R1 spectator cycling.');
+    console.log('PASS: four finish poses, fresh Start to open results, one-step rematch and L1/R1 spectator cycling.');
 } finally {
     await browser.close();
 }

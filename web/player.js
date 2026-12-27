@@ -8,7 +8,7 @@ var Module = {
         ...(query.has("spectate") ? ["--playtest-spectate"] : []),
         ...["bench", "burst", "finish"].flatMap(key => {
             const n = query.get(key);
-            if (!/^[012]$/.test(n ?? "")) return [];
+            if (!(key === "finish" ? /^[0-3]$/ : /^[0-2]$/).test(n ?? "")) return [];
             return [`--${key === "bench" ? key : "playtest-" + key}=${n}`];
         }),
     ] : [],

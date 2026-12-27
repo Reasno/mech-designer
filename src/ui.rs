@@ -225,6 +225,29 @@ impl Ui {
         let ty = y + (h - glyph) / 2;
         self.txt(tx, ty, label, 1, color);
     }
+    fn livery_lock(&self) {
+        let gold = 0xffd498;
+        let panel = 0x172e32;
+        self.rect(248, 68, 378, 296, panel);
+        self.rect(248, 68, 378, 2, 0x8c715d);
+        self.rect(248, 362, 378, 2, 0x8c715d);
+        let point = |x: f32, y: f32| r::Vector2 {
+            x: self.ox + x * self.s,
+            y: self.oy + y * self.s,
+        };
+        unsafe {
+            r::DrawRing(point(437., 159.), 33. * self.s, 46. * self.s, 180., 360., 36, color(gold));
+        }
+        self.rect(391, 159, 13, 24, gold);
+        self.rect(470, 159, 13, 24, gold);
+        self.rect(374, 178, 126, 76, gold);
+        unsafe {
+            r::DrawCircleV(point(437., 211.), 10. * self.s, color(panel));
+        }
+        self.rect(432, 213, 10, 19, panel);
+        self.centered(437, 270, "未解锁", 4, gold);
+        self.centered(437, 318, "对战取得 S 级可随机解锁", 1, 0xc3d0bd);
+    }
     pub fn draw(&self, g: &Game, now: f32) {
         let d = g.preview();
         if !matches!(g.page, Page::Desk | Page::Parts) && self.bench_selection.get().0 != g.page {
@@ -270,19 +293,13 @@ impl Ui {
                     0,
                     MINT,
                 );
-                self.rect(248, 323, 378, 42, DEEP);
-                self.txt(
-                    258,
-                    333,
-                    if owned {
-                        "装配预览"
-                    } else {
-                        "当前装配"
-                    },
-                    0,
-                    0xc3d0bd,
-                );
-                self.txt(364, 330, &d.name, 2, INK);
+                if owned {
+                    self.rect(248, 323, 378, 42, DEEP);
+                    self.txt(258, 333, "装配预览", 0, 0xc3d0bd);
+                    self.txt(364, 330, &d.name, 2, INK);
+                } else {
+                    self.livery_lock();
+                }
                 self.rect(0, 370, 640, 74, INK);
                 self.rect(12, 373, 616, 1, RULE);
                 for j in 0..LIVERIES.len() {
@@ -306,47 +323,31 @@ impl Ui {
                     );
                 }
                 self.foot(if g.message.is_empty() {
-                    "方向键 选色   L/R 转台   A 装上   B 返回"
+                    if owned {
+                        "方向键 选色   L/R 转台   A 装上   B 返回"
+                    } else {
+                        "方向键 选色   B 返回"
+                    }
                 } else {
                     &g.message
                 })
             }
-            Page::Library | Page::Codex => {
-                let book = g.page == Page::Codex;
-                let total = if book {
-                    g.code_list.len()
-                } else {
-                    g.garage.entries.len()
-                };
-                self.band(
-                    if book {
-                        "已发现装配"
-                    } else {
-                        "我的机库"
-                    },
-                    &format!("{} / {}", total, if book { 7776 } else { 24 }),
-                );
+            Page::Library => {
+                let total = g.garage.entries.len();
+                self.band("我的机库", &format!("{} / {}", total, mech_designer::garage::CAPACITY));
                 self.rect(0, 56, 254, 388, INK);
                 if total == 0 {
                     self.txt(
                         12,
                         110,
-                        if book {
-                            "完成首次出战即可点亮"
-                        } else {
-                            "保存后在这里选择设计"
-                        },
+                        "保存后在这里选择设计",
                         0,
                         DIM,
                     )
                 }
                 for i in (g.row / 8 * 8)..(g.row / 8 * 8 + 8).min(total) {
-                    let n = if book {
-                        format!("样机-{:04}", g.code_list[i])
-                    } else {
-                        g.garage.entries[i].design.name.clone()
-                    };
-                    self.line(8, 74 + (i % 8) as i32 * 44, 238, &n, i == g.row)
+                    let name = &g.garage.entries[i].design.name;
+                    self.line(8, 74 + (i % 8) as i32 * 44, 238, name, i == g.row)
                 }
                 if total > 0 {
                     self.rect(258, 298, 375, 141, INK);
@@ -368,12 +369,10 @@ impl Ui {
                         self.txt(268, 341 + row as i32 * 30, label, 0, PAPER)
                     }
                 }
-                self.foot(if book {
-                    "A 收藏并命名   L/R 转台   B 返回"
-                } else if g.pending == 2 {
-                    "机库已满   A 选择要替换的设计   B 返回"
+                self.foot(if g.message.is_empty() {
+                    "A 载入   X 删除   Y 复制   B 返回"
                 } else {
-                    "A 载入   X 删除   Y 另存   B 返回"
+                    &g.message
                 })
             }
             Page::Name => {
@@ -448,15 +447,17 @@ impl Ui {
                         KbKey::Mode => g.ime.mode().label(),
                         KbKey::Space => "空格",
                         KbKey::Back => "退格",
-                        KbKey::Random => "随机",
+                        KbKey::Random => "随机机名",
                         KbKey::Save => "保存",
                         KbKey::Char(_) => "",
                     };
                     self.kb_key(bx[i], 356, bw[i], 44, g.kb == KB_BOTTOM_START + i, label);
                 }
-                self.foot(
-                    "A选择 空格上屏 L/R选词 L2/R2翻页 X取消 SELECT切语言 Y随机 START保存 B返回",
-                )
+                self.foot(if g.message.is_empty() {
+                    "A选择 空格上屏 L/R选词 L2/R2翻页 X取消 SELECT切语言 Y随机 START保存 B返回"
+                } else {
+                    &g.message
+                })
             }
             Page::Confirm => {
                 self.band("确认机位", "模型制作工作台");
@@ -464,11 +465,7 @@ impl Ui {
                 self.txt(
                     59,
                     194,
-                    if g.pending == 1 {
-                        "删除此设计？"
-                    } else {
-                        "用当前配置替换此设计？"
-                    },
+"删除这个设计？",
                     4,
                     PAPER,
                 );
@@ -733,7 +730,7 @@ impl Ui {
                 } else if let Some(id) = g.reward {
                     let l = &LIVERIES[id as usize];
                     self.swatch(id as usize, 273, 329, 98, 98);
-                    self.txt(383, 329, "S 级奖励 · 已收藏", 0, BRASS);
+                    self.txt(383, 329, "S 级奖励 · 已解锁", 0, BRASS);
                     self.txt(382, 358, &l.name, 4, PAPER);
                     self.txt(384, 405, &l.rarity, 0, MINT);
                 } else {
@@ -757,16 +754,9 @@ impl Ui {
                     );
                 }
                 let (start, step) = (323, 38);
-                let slots = g.active_slots();
                 let names = ["同阵容再战", "调整阵容", "返回工作台"];
-                let base = g.row / 3 * 3;
-                for i in base..(base + 3).min(g.result_count()) {
-                    let n = if i < 3 {
-                        names[i].into()
-                    } else {
-                        format!("收藏：{}", g.lineup[slots[i - 3]].name)
-                    };
-                    self.line(10, start + ((i - base) * step) as i32, 237, &n, g.row == i)
+                for (i, name) in names.into_iter().enumerate() {
+                    self.line(10, start + i as i32 * step, 237, name, g.row == i)
                 }
                 self.foot("上下 选择   A 确认   B 返回工作台")
             }

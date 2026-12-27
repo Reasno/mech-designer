@@ -1,5 +1,5 @@
 use crate::{
-    garage::Garage,
+    garage::{CAPACITY, Garage},
     ime::{Ime, ImeAction},
     parts::{DB, Design, LIVERIES, Rng},
     sim::{Battle, Cmd, Impact, ImpactKind, Outcome, score},
@@ -12,7 +12,6 @@ pub enum Page {
     Paint,
     Name,
     Library,
-    Codex,
     Brief,
     Fight,
     Finish,
@@ -39,10 +38,13 @@ impl MatchMode {
     ];
 }
 pub const NAME_LIMIT: usize = 12;
-/// Y button fills the tag with two of these original auspicious characters.
-pub const RANDOM_CHARS: &[char] = &[
-    '纸', '燕', '铜', '尺', '方', '堡', '星', '轨', '青', '鸟', '月', '光', '雪', '松', '影', '翼',
-    '海', '岚', '晨', '雨',
+// Call signs pair an image from the coast, weather or industry with a duty.
+const CALLSIGN_PREFIXES: &[&str] = &[
+    "风暴", "黑潮", "深渊", "赤礁", "铁幕", "断浪", "寒锋", "霜海",
+    "雷云", "残阳", "熔炉", "北岬", "深锚", "逆潮", "沉雷", "苍穹",
+];
+const CALLSIGN_ROLES: &[&str] = &[
+    "先锋", "守望", "猎手", "行者", "壁垒", "巡卫", "卫士", "追猎",
 ];
 /// On-screen QWERTY keyboard: four ten-key rows and a five-key bottom row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,11 +155,10 @@ pub struct Game {
     pub typed: String,
     pub ime: Ime,
     pub kb: usize,
-    pub code_list: Vec<usize>,
     pub cursor: usize,
     pub picked: usize,
-    pub origin: Page,
-    pub pending: u8,
+    name_source: Option<Design>,
+    name_return: (Page, usize),
     pub exit: bool,
     pub turn: f32,
     pub event: u8,
@@ -221,11 +222,10 @@ impl Game {
             typed: String::new(),
             ime: Ime::gizlet_zh(),
             kb: 0,
-            code_list: vec![],
             cursor: 0,
             picked: 0,
-            origin: Page::Desk,
-            pending: 0,
+            name_source: None,
+            name_return: (Page::Desk, 0),
             exit: false,
             turn: 0.,
             event: 0,
@@ -245,11 +245,16 @@ impl Game {
         self.message.clear();
         self.event = 1
     }
-    pub fn name(&mut self, from: Page) {
-        self.typed = self.designer.name.clone();
+    fn name_new_design(&mut self, source: Option<Design>) {
+        if self.garage.entries.len() >= CAPACITY {
+            self.message = "机库已满，请先删除一个设计".into();
+            return;
+        }
+        self.typed = source.as_ref().unwrap_or(&self.designer).name.clone();
+        self.name_source = source;
+        self.name_return = (self.page, self.row);
         self.ime = Ime::gizlet_zh();
         self.kb = 0;
-        self.origin = from;
         self.cursor = 0;
         self.go(Page::Name)
     }
@@ -273,12 +278,12 @@ impl Game {
             }
             KbKey::Random => {
                 self.ime.cancel();
-                let mut name = String::new();
-                for _ in 0..2 {
-                    let i = (self.rng.next() as usize) % RANDOM_CHARS.len();
-                    name.push(RANDOM_CHARS[i]);
+                let prefix = CALLSIGN_PREFIXES[self.rng.next() as usize % CALLSIGN_PREFIXES.len()];
+                let mut role = self.rng.next() as usize % CALLSIGN_ROLES.len();
+                if self.typed.strip_prefix(prefix) == Some(CALLSIGN_ROLES[role]) {
+                    role = (role + 1) % CALLSIGN_ROLES.len();
                 }
-                self.typed = name;
+                self.typed = format!("{prefix}{}", CALLSIGN_ROLES[role]);
             }
             KbKey::Save => self.save_name(),
         }
@@ -288,31 +293,24 @@ impl Game {
         if self.typed.trim().is_empty() {
             self.message = "请先输入名字".into();
         } else {
-            self.designer.name = self.typed.trim().into();
-            self.ime.cancel();
-            self.store(self.edit)
+            let mut design = self.name_source.as_ref().unwrap_or(&self.designer).clone();
+            design.name = self.typed.trim().into();
+            self.store(design, None);
         }
     }
-    fn store(&mut self, id: Option<u32>) {
-        match self.garage.store(self.designer.clone(), id) {
+    fn store(&mut self, design: Design, id: Option<u32>) {
+        match self.garage.store(design.clone(), id) {
             Ok(id) => {
+                self.designer = design;
                 self.edit = Some(id);
                 self.dirty = true;
+                self.name_source = None;
+                self.ime.cancel();
                 self.go(Page::Desk);
                 self.message = "设计已保存".into()
             }
-            Err(e) => {
-                if self.garage.entries.len() >= 24 {
-                    self.pending = 2;
-                    self.go(Page::Library)
-                }
-                self.message = e.to_string()
-            }
+            Err(e) => self.message = e.into(),
         }
-    }
-    pub fn book(&mut self) {
-        self.code_list = self.garage.catalog();
-        self.go(Page::Codex)
     }
     pub fn active_slots(&self) -> Vec<usize> {
         match self.mode {
@@ -320,14 +318,6 @@ impl Game {
             MatchMode::Training => vec![0, 2, 3],
             MatchMode::Duel => vec![0, 2],
             MatchMode::Duo | MatchMode::Spectate => vec![0, 1, 2, 3],
-        }
-    }
-    /// Spectator results only offer rematch, lineup and desk; piloted matches add hangar rows.
-    pub fn result_count(&self) -> usize {
-        if self.mode == MatchMode::Spectate {
-            3
-        } else {
-            3 + self.active_slots().len()
         }
     }
     pub fn source_name(&self, i: usize) -> String {
@@ -406,10 +396,6 @@ impl Game {
         if self.mode == MatchMode::Training {
             let slots = self.active_slots();
             let r: Vec<_> = slots.iter().map(|i| self.lineup[*i].clone()).collect();
-            for d in &r {
-                self.garage.discover(d)
-            }
-            self.dirty = true;
             let roster = [r[0].clone(), r[1].clone(), r[2].clone()];
             self.battle = Some(Battle::training(
                 self.map,
@@ -425,10 +411,6 @@ impl Game {
         self.tutorial = None;
         let slots = self.active_slots();
         let r: Vec<_> = slots.iter().map(|i| self.lineup[*i].clone()).collect();
-        for d in &r {
-            self.garage.discover(d)
-        }
-        self.dirty = true;
         let mut battle = Battle::new(self.map, r, self.rng.next() as u64);
         battle.spectate = self.mode == MatchMode::Spectate;
         self.battle = Some(battle);
@@ -537,11 +519,6 @@ impl Game {
                 .get(self.row)
                 .map(|e| e.design.clone())
                 .unwrap_or_else(|| self.designer.clone()),
-            Page::Codex => self
-                .code_list
-                .get(self.row)
-                .map(|&n| Design::from_code(n))
-                .unwrap_or_else(|| self.designer.clone()),
             _ => self.designer.clone(),
         }
     }
@@ -583,12 +560,15 @@ impl Game {
                             self.paint = self.designer.livery as usize;
                             self.go(Page::Paint)
                         }
-                        6 => self.name(Page::Desk),
-                        7 => {
-                            self.pending = 0;
-                            self.go(Page::Library)
+                        6 => {
+                            if let Some(id) = self.edit {
+                                self.store(self.designer.clone(), Some(id));
+                            } else {
+                                self.name_new_design(None);
+                            }
                         }
-                        8 => self.book(),
+                        7 => self.name_new_design(None),
+                        8 => self.go(Page::Library),
                         _ => {
                             self.pick(0, 0);
                             self.go(Page::Brief)
@@ -663,68 +643,48 @@ impl Game {
                     self.save_name();
                 } else if k.b {
                     self.ime.cancel();
-                    self.go(Page::Desk)
+                    self.name_source = None;
+                    let (page, row) = self.name_return;
+                    self.go(page);
+                    self.row = row;
                 }
             }
             Page::Library => {
                 let n = self.garage.entries.len();
+                if v != 0 {
+                    self.message.clear();
+                }
                 if k.l || k.r {
                     self.turn += (i32::from(k.r) - i32::from(k.l)) as f32 * 0.35;
                 }
                 self.row = mv(self.row, v, n);
                 if k.b {
-                    self.pending = 0;
                     self.go(Page::Desk)
                 } else if n > 0 {
                     let e = self.garage.entries[self.row].clone();
                     if k.a {
-                        if self.pending == 2 {
-                            self.picked = self.row;
-                            self.go(Page::Confirm)
-                        } else {
-                            self.edit = Some(e.id);
-                            self.designer = e.design;
-                            self.go(Page::Desk)
-                        }
-                    } else if k.x && self.pending == 0 {
-                        self.picked = self.row;
-                        self.pending = 1;
-                        self.go(Page::Confirm)
-                    } else if k.y && self.pending == 0 {
-                        self.edit = None;
+                        self.edit = Some(e.id);
                         self.designer = e.design;
-                        self.name(Page::Library)
+                        self.go(Page::Desk)
+                    } else if k.x {
+                        self.picked = self.row;
+                        self.go(Page::Confirm)
+                    } else if k.y {
+                        self.name_new_design(Some(e.design));
                     }
                 }
             }
             Page::Confirm => {
                 if k.a {
-                    if self.pending == 1 {
-                        let e = self.garage.entries.remove(self.picked);
-                        if self.edit == Some(e.id) {
-                            self.edit = None
-                        }
-                        self.dirty = true;
-                        self.go(Page::Library)
-                    } else {
-                        let id = self.garage.entries[self.picked].id;
-                        self.store(Some(id))
+                    let e = self.garage.entries.remove(self.picked);
+                    if self.edit == Some(e.id) {
+                        self.edit = None
                     }
-                    self.pending = 0
+                    self.dirty = true;
+                    self.go(Page::Library);
                 } else if k.b {
-                    self.go(Page::Library)
-                }
-            }
-            Page::Codex => {
-                self.row = mv(self.row, v, self.code_list.len());
-                if k.b {
-                    self.go(Page::Desk)
-                } else if k.a && !self.code_list.is_empty() {
-                    self.designer = self.preview();
-                    self.edit = None;
-                    self.name(Page::Codex)
-                } else if k.l || k.r {
-                    self.turn += (i32::from(k.r) - i32::from(k.l)) as f32 * 0.35
+                    self.go(Page::Library);
+                    self.row = self.picked;
                 }
             }
             Page::Brief => {
@@ -829,18 +789,12 @@ impl Game {
                 if k.b {
                     self.go(Page::Desk);
                 } else if v != 0 {
-                    self.row = mv(self.row, v, self.result_count());
+                    self.row = mv(self.row, v, 3);
                 } else if k.a {
                     match self.row {
                         0 => self.start(),
                         1 => self.go(Page::Brief),
-                        2 => self.go(Page::Desk),
-                        row => {
-                            let i = self.active_slots()[row - 3];
-                            self.designer = self.lineup[i].clone();
-                            self.edit = None;
-                            self.name(Page::Results);
-                        }
+                        _ => self.go(Page::Desk),
                     }
                 }
             }
@@ -864,7 +818,7 @@ mod name_tests {
     #[test]
     fn pinyin_name_commits_and_saves() {
         let mut g = Game::new(Default::default(), 1);
-        g.name(Page::Desk);
+        g.name_new_design(None);
         g.typed.clear();
         assert_eq!(g.ime.mode(), Mode::Latin);
         tap(&mut g, KB_BOTTOM_START); // Mode -> 拼音
@@ -958,7 +912,7 @@ mod name_tests {
     #[test]
     fn name_limit_backspace_and_cancel() {
         let mut g = Game::new(Default::default(), 1);
-        g.name(Page::Desk);
+        g.name_new_design(None);
         g.typed.clear();
         tap(&mut g, KB_BOTTOM_START); // 拼音
         for idx in [35usize, 17, 25, 20, 18] {

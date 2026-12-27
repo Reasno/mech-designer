@@ -243,7 +243,7 @@ impl Ui {
             self.txt(52, y, label, 0, if selected { COPPER } else { SILVER });
             self.txt(52, y + 18, name, 2, PORCELAIN);
         }
-        for (i, name) in ["命名与保存", "我的机库", "装配图鉴", "选择对战"]
+        for (i, name) in ["保存", "另存为", "我的机库", "开始对战"]
             .iter()
             .enumerate()
         {

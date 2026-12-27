@@ -67,21 +67,79 @@ impl Pose {
 static CLIPS: LazyLock<BTreeMap<String, Vec<[f32; 6]>>> =
     LazyLock::new(|| serde_json::from_str(include_str!("../assets/data/motion.json")).unwrap());
 
-pub fn victory(bot: &Bot, settle: f32, raise: f32) -> Pose {
-    let base = bot.d.parts[1] as usize;
-    let mut p = Pose {
-        pitch: 0.17 - 0.24 * settle,
-        twist: -0.16 + 0.38 * raise,
-        lift: -0.065 + 0.032 * settle,
-        ..Pose::default()
-    };
-    p.reach(0, -0.62 + 0.47 * settle, -0.21 - 0.13 * raise);
-    p.reach(1, 0.21 - 0.81 * raise, -0.24 - 0.54 * raise);
-    if base < 4 {
-        p.foot(base, 0, 0.07, 0., 0.);
-        p.foot(base, 1, -0.06, 0., 0.);
+#[derive(Clone, Copy)]
+pub enum Victory {
+    Light,
+    Line,
+    Heavy,
+    Hover,
+}
+
+impl Victory {
+    pub fn for_bot(bot: &Bot) -> Self {
+        match (bot.d.parts[0], bot.d.parts[1]) {
+            (_, 5) => Self::Hover,
+            (5, _) | (_, 4) => Self::Heavy,
+            (0 | 1, _) => Self::Light,
+            _ => Self::Line,
+        }
     }
-    p
+
+    pub fn pose(self, base: usize, t: f32) -> Pose {
+        // tick, chest pitch and turn, compression, both forearm angles and
+        // elbow angles, then shoulder pod elevation.
+        let keys: [[f32; 9]; 5] = match self {
+            Self::Light => [
+                [0., 0.21, -0.42, -0.075, 0.13, -0.28, -0.58, -0.41, 0.],
+                [18., 0.29, -0.60, -0.12, 0.32, -0.40, -0.85, -0.59, 0.],
+                [38., -0.20, 0.18, -0.018, -2.60, -0.39, 0.28, -0.34, -0.20],
+                [62., -0.10, 0.35, -0.039, -2.33, -0.68, 0.13, -0.27, -0.10],
+                [94., -0.08, 0.25, -0.04, -2.26, -0.58, 0.09, -0.24, -0.06],
+            ],
+            Self::Line => [
+                [0., 0.19, 0.28, -0.055, -0.63, -0.56, 0.26, -0.29, 0.],
+                [23., 0.32, -0.39, -0.10, -0.74, -0.51, 0.35, -0.21, 0.],
+                [45., -0.14, 0.29, -0.045, -1.79, -0.76, -2.15, -1.11, -0.20],
+                [64., -0.06, 0.35, -0.058, -1.40, -0.67, -1.86, -1.10, -0.16],
+                [95., -0.08, 0.30, -0.060, -1.20, -0.56, -1.71, -1.02, -0.13],
+            ],
+            Self::Heavy => [
+                [0., 0.16, -0.32, -0.039, 0.05, -0.25, 0.06, -0.20, 0.],
+                [24., 0.26, -0.47, -0.086, 0.26, -0.42, 0.15, -0.34, 0.13],
+                [50., -0.26, 0.19, -0.025, -2.70, -0.84, -1.12, -0.51, -0.69],
+                [68., -0.14, 0.32, -0.049, -2.25, -0.75, -0.92, -0.47, -0.47],
+                [98., -0.14, 0.33, -0.052, -2.17, -0.68, -0.84, -0.44, -0.43],
+            ],
+            Self::Hover => [
+                [0., 0.19, -0.38, -0.016, -0.25, -0.38, 0.16, -0.25, 0.],
+                [20., 0.23, -0.66, -0.041, 0.10, -0.40, 0.18, -0.36, 0.],
+                [52., -0.20, 0.39, 0.24, -1.68, -0.68, -2.17, -0.50, -0.30],
+                [72., -0.08, 0.29, 0.17, -1.10, -0.70, -1.66, -0.54, -0.22],
+                [99., -0.11, 0.18, 0.18, -1.02, -0.62, -1.48, -0.50, -0.20],
+            ],
+        };
+        let i = keys.partition_point(|k| k[0] < t).clamp(1, keys.len() - 1);
+        let (a, b) = (keys[i - 1], keys[i]);
+        let u = smooth((t - a[0]) / (b[0] - a[0]));
+        let [_, pitch, twist, lift, left, left_elbow, right, right_elbow, pod] =
+            std::array::from_fn(|k| a[k] + u * (b[k] - a[k]));
+        let mut p = Pose { pitch, twist, lift, pod, ..Pose::default() };
+        p.reach(0, left, left_elbow);
+        p.reach(1, right, right_elbow);
+        if base < 4 {
+            let step = smooth((t - 4.) / 16.);
+            let front = if matches!(self, Self::Line) { 1 } else { 0 };
+            let stride = if matches!(self, Self::Heavy) { 0.10 } else { 0.155 };
+            p.foot(base, front, 0.02 + stride * step, 0.075 * (std::f32::consts::PI * step).sin(), 0.);
+            p.foot(base, front ^ 1, -0.08, 0., 0.);
+        }
+        p
+    }
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 fn sample(name: &str, phase: f32) -> [f32; 5] {
     let clip = &CLIPS[name];

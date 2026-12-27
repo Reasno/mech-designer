@@ -33,7 +33,6 @@ try{
     assert.equal(preview.page,'Parts');
     assert.equal(preview.equippedSkill,equipped);
     assert.equal(preview.entries,0);
-    assert.equal(preview.known,0);
     if(i===4)assert(preview.techniquePreview.shieldedAlly);
     const release=await page.screenshot({clip,path:path.join(out,'preview-'+i+'.png')});
     assert(!windup.equals(release),'preview should visibly change as the move plays');

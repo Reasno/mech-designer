@@ -71,7 +71,7 @@ fn random_uses_whole_catalog() {
     assert!(seen.iter().all(|x| *x))
 }
 #[test]
-fn garage_transactions_and_discovery() {
+fn garage_transactions_and_legacy_saves() {
     let mut g = Garage::default();
     let d = DB.presets[0].clone();
     let a = g.store(d.clone(), None).unwrap();
@@ -80,9 +80,6 @@ fn garage_transactions_and_discovery() {
     let mut q = d.clone();
     q.name = "铜翼".into();
     g.store(q.clone(), Some(a)).unwrap();
-    g.discover(&q);
-    g.discover(&d);
-    assert_eq!(g.catalog(), [d.code()]);
     while g.entries.len() < 24 {
         g.store(d.clone(), None).unwrap();
     }
@@ -90,6 +87,13 @@ fn garage_transactions_and_discovery() {
     let text = serde_json::to_string(&g).unwrap();
     let h = Garage::parse(&text).unwrap();
     assert_eq!(h.entries[0].design.name, "铜翼");
+    let mut old: serde_json::Value = serde_json::from_str(&text).unwrap();
+    old["seen"] = serde_json::json!(vec![1u8; 972]);
+    old["unlocked"] = serde_json::json!([6, 11]);
+    let old = Garage::parse(&old.to_string()).unwrap();
+    assert_eq!(old.entries[0].id, a);
+    assert_eq!(old.entries[0].design.name, "铜翼");
+    assert_eq!(old.unlocked, [6, 11]);
     assert!(Garage::parse(&text.replace("\"schema\":1", "\"schema\":20")).is_none());
     assert!(Garage::parse("{").is_none());
 }
@@ -239,11 +243,11 @@ fn half_stick_preserves_speed() {
     assert!((run(0.5) / run(1.) - 0.5).abs() < 0.01)
 }
 #[test]
-fn pause_results_archive_and_rematch() {
+fn pause_results_and_rematch() {
     let mut g = Game::new(Default::default(), 55);
     g.mode = MatchMode::Duo;
     g.start();
-    assert!(g.garage.catalog().len() >= 3);
+    assert!(!g.dirty && g.garage.entries.is_empty());
     g.input(Key {
         start: true,
         ..Default::default()
