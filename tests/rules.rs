@@ -257,7 +257,28 @@ fn pause_results_archive_and_rematch() {
     });
     let b = g.battle.as_mut().unwrap();
     b.bank[1] = 1;
-    b.bots[2].hp = 0;
+    b.bots[0].x = 0.;
+    b.bots[0].z = 0.;
+    b.bots[0].yaw = 0.;
+    b.bots[0].target = 2;
+    b.bots[2].x = 0.;
+    b.bots[2].z = 1.15;
+    b.bots[2].hp = 1;
+    for _ in 0..20 {
+        g.simulate(Cmd { melee: true, ..Cmd::default() });
+        if g.page == Page::Finish {
+            break;
+        }
+    }
+    assert_eq!(g.page, Page::Finish);
+    assert_eq!(g.finish.as_ref().and_then(|shot| shot.impact?.pair), Some((0, 2)));
+    let final_tick = g.battle.as_ref().unwrap().tick;
+    for _ in 0..mech_designer::flow::FINISH_TICKS - 1 {
+        g.input(Key { start: true, a: true, b: true, ..Key::default() });
+        g.simulate(Cmd { shoot: true, melee: true, ..Cmd::default() });
+        assert_eq!(g.page, Page::Finish);
+    }
+    assert_eq!(g.battle.as_ref().unwrap().tick, final_tick);
     g.simulate(Cmd::default());
     assert_eq!(g.page, Page::Results);
     let roster = g.lineup.clone();
@@ -274,7 +295,11 @@ fn pause_results_archive_and_rematch() {
         down: true,
         ..Key::default()
     };
-    g.input(start);
+    let back = Key {
+        b: true,
+        ..Key::default()
+    };
+    g.input(back);
     assert_eq!(g.page, Page::Results);
     for _ in 0..3 {
         g.input(accept);
@@ -285,34 +310,35 @@ fn pause_results_archive_and_rematch() {
     assert_eq!(g.page, Page::Results);
     assert_eq!(g.result_choice(), Some(0));
     g.input(accept);
-    assert_eq!(g.page, Page::ConfirmRematch);
+    assert_eq!(g.page, Page::Results);
     g.input(start);
     assert_eq!(g.page, Page::ConfirmRematch);
     g.input(accept);
+    assert_eq!(g.page, Page::ConfirmRematch);
+    g.input(start);
     assert_eq!(g.page, Page::Results);
     g.input(accept);
     assert_eq!(g.page, Page::Results);
     assert_eq!(g.battle.as_ref().unwrap().tick, finished_tick);
 
     g.input(down);
-    g.input(accept);
+    g.input(start);
     g.input(Key {
         down: true,
         ..accept
     });
     assert_eq!(g.page, Page::ConfirmRematch);
-    g.input(Key {
-        b: true,
-        ..Key::default()
-    });
+    g.input(back);
     assert_eq!(g.page, Page::Results);
     assert_eq!(g.result_choice(), None);
     assert_eq!(g.battle.as_ref().unwrap().outcome, Some(Outcome::Winner(0)));
 
     g.input(down);
-    g.input(accept);
+    g.input(start);
     g.input(down);
     g.input(accept);
+    assert_eq!(g.page, Page::ConfirmRematch);
+    g.input(start);
     assert_eq!(g.page, Page::Fight);
     assert_eq!(g.lineup, roster);
     assert_eq!(g.battle.as_ref().unwrap().bank, [6000; 2]);
@@ -386,6 +412,9 @@ fn s_rank_grants_and_persists_livery_in_flow() {
     b.bots[0].supports = 2;
     b.bots[0].spent = 1500;
     g.simulate(Cmd::default());
+    for _ in 0..mech_designer::flow::FINISH_TICKS {
+        g.simulate(Cmd::default());
+    }
     assert_eq!(g.page, Page::Results);
     let id = g.reward.expect("S rank awards a livery");
     assert!(id >= 1 && (id as usize) < LIVERIES.len());
@@ -402,6 +431,9 @@ fn lower_rank_does_not_grant_livery() {
     let b = g.battle.as_mut().unwrap();
     b.outcome = Some(Outcome::Winner(1));
     g.simulate(Cmd::default());
+    for _ in 0..mech_designer::flow::FINISH_TICKS {
+        g.simulate(Cmd::default());
+    }
     assert_eq!(g.page, Page::Results);
     assert_eq!(g.reward, None);
     assert!(g.garage.unlocked.is_empty());

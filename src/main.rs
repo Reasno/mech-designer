@@ -22,6 +22,7 @@ struct App {
     ui: ui::Ui,
     input: Input,
     previous: u32,
+    results_armed: bool,
     accum: f32,
     clock: f32,
     bench_turn: f32,
@@ -121,6 +122,9 @@ impl App {
             burst: k.select,
         };
         let old = self.g.page;
+        if old != Page::Results {
+            self.results_armed = false;
+        }
         let prior_tick = self.g.battle.as_ref().map_or(0, |b| b.tick);
         self.g.event = 0;
         if self.bench.is_some() {
@@ -129,6 +133,12 @@ impl App {
                     self.g.battle.as_mut().unwrap().advance(None)
                 }
             }
+        } else if active && old == Page::Results && !self.results_armed {
+            // A fresh press in the menu must follow a fully released frame.
+            self.results_armed = axis == (0, 0) && ![
+                B::A, B::B, B::X, B::Y, B::Start, B::Select, B::L1, B::L2, B::R1, B::R2,
+                B::Up, B::Down, B::Left, B::Right,
+            ].into_iter().any(held);
         } else if active {
             self.g.input(k)
         } else if old == Page::Fight {
@@ -136,6 +146,14 @@ impl App {
         }
         if self.bench.is_some() {
             self.accum = DT;
+        } else if old == Page::Finish {
+            if active {
+                self.accum += dt;
+                while self.accum >= DT && self.g.page == Page::Finish {
+                    self.g.simulate(Cmd::default());
+                    self.accum -= DT;
+                }
+            }
         } else if old == Page::Fight && self.g.page == Page::Fight {
             if k.b {
                 self.last_jump = self.clock
@@ -153,7 +171,7 @@ impl App {
             p.sub |= c.sub;
             self.accum += dt;
             let mut first = true;
-            while self.accum >= DT {
+            while self.accum >= DT && self.g.page == Page::Fight {
                 if first {
                     c.jump = p.jump;
                     c.dash = p.dash;
@@ -218,7 +236,7 @@ impl App {
             unsafe { r::UpdateMusicStream(m) }
         }
         if !self.sounds.is_empty() {
-            if old == Page::Fight && self.g.page == Page::Fight && self.bench.is_none() {
+            if old == Page::Fight && matches!(self.g.page, Page::Fight | Page::Finish) && self.bench.is_none() {
                 if let Some(b) = &self.g.battle {
                     for e in b
                         .releases
@@ -265,7 +283,7 @@ impl App {
                     }
                 }
             }
-            let idx = if self.g.page != Page::Fight && self.g.event > 0 {
+            let idx = if !matches!(self.g.page, Page::Fight | Page::Finish) && self.g.event > 0 {
                 Some(0)
             } else {
                 match self.g.event {
@@ -298,7 +316,7 @@ impl App {
             self.bench_turn,
             self.technique_preview.as_ref(),
         );
-        self.ui.draw(&self.g, self.clock);
+        self.ui.draw(&self.g, self.clock, self.results_armed);
         unsafe { r::EndDrawing() }
         if self.bench.is_some() {
             let now = unsafe { r::GetTime() };
@@ -332,6 +350,10 @@ impl App {
             state["paused"] = (self.g.page == Page::Pause).into();
             state["resultCount"] = self.g.result_count().into();
             state["camera"] = serde_json::json!([self.g.view, self.g.pitch]);
+            if let Some(shot) = &self.g.finish {
+                state["finish"] = serde_json::json!([shot.ticks, shot.hero, shot.impact.is_some() as u8]);
+            }
+            state["resultsArmed"] = self.results_armed.into();
             if let Some(tutorial) = &self.g.tutorial {
                 state["lesson"] = tutorial.lesson.number().into();
             }
@@ -510,6 +532,25 @@ fn main() {
         g.debug_spectate_results();
     }
     if args.iter().any(|s| s == "--playtest")
+        && let Some(mode) = args
+            .iter()
+            .find_map(|s| s.strip_prefix("--playtest-finish=")?.parse::<usize>().ok())
+            .and_then(|i| [MatchMode::Duel, MatchMode::Duo, MatchMode::Spectate].get(i).copied())
+    {
+        use mech_designer::sim::{Impact, ImpactKind, Outcome};
+        g.mode = mode;
+        g.map = 0;
+        g.start();
+        let b = g.battle.as_mut().unwrap();
+        let victim = b.bots.iter().position(|u| u.team == 1).unwrap();
+        b.bots[victim].hp = 0;
+        b.outcome = Some(Outcome::Winner(0));
+        b.fx.push(Impact { pair: Some((0, victim)), p: b.bots[victim].pos(), dir: [0., 0., 1.],
+            kind: ImpactKind::Break, team: 0, born: b.tick, seed: 16 });
+        g.simulate(Cmd::default());
+        g.dirty = false;
+    }
+    if args.iter().any(|s| s == "--playtest")
         && let Some(preset) = args
             .iter()
             .find_map(|s| s.strip_prefix("--playtest-burst=")?.parse::<usize>().ok())
@@ -529,6 +570,7 @@ fn main() {
         ui: ui::Ui::load(&root),
         input: Input::default(),
         previous: 0,
+        results_armed: false,
         prior_axis: (0, 0),
         accum: 0.,
         clock: 0.,

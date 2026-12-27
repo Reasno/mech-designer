@@ -6,6 +6,7 @@ use mech_designer::{
     sim::{Action, Battle, DT, ImpactKind},
 };
 use raylib_sys as r;
+mod finish;
 fn cam(p: r::Vector3, t: r::Vector3, f: f32) -> r::Camera3D {
     r::Camera3D {
         position: p,
@@ -110,7 +111,7 @@ pub fn draw(
 ) {
     m.vertices = 0;
     m.draws = 0;
-    let fight = matches!(g.page, Page::Fight | Page::Pause | Page::TrainingComplete);
+    let fight = matches!(g.page, Page::Fight | Page::Finish | Page::Pause | Page::TrainingComplete);
     let results = matches!(g.page, Page::Results | Page::ConfirmRematch);
     let workbench = matches!(g.page, Page::Desk | Page::Parts);
     unsafe { r::ClearBackground(color(if fight { 0x19353e } else { 0x335458 })) };
@@ -283,7 +284,8 @@ pub fn draw(
             break;
         }
     }
-    let cam = cam(cp, look, 52.);
+    let cam = g.finish.as_ref().map_or_else(|| cam(cp, look, 52.), |shot| finish::camera(b, shot));
+    let cp = cam.position;
     crate::duel_stage::panorama(m.skies[b.map], cam, b.map);
     m.battle_light(Some(cp));
     unsafe {
@@ -300,6 +302,17 @@ pub fn draw(
     m.draws += 1;
     m.vertices += m.scenery[b.map].submitted_vertices();
     for (i, u) in b.bots.iter().enumerate() {
+        if let Some(shot) = &g.finish {
+            let (subject, impact) = finish::subject(shot);
+            if i != subject && !u.alive() { continue; }
+            let y = if i == subject { finish::height(b, u, shot, impact) } else { u.y };
+            let floor = arena::floor(b.map, u.x, u.z, y);
+            crate::duel_stage::contact(u.x, floor, u.z, y - floor);
+            let pose = if i == subject { finish::pose(u, shot, impact) } else { Pose::default() };
+            m.optics(u.team != a.team, [0.; 4]);
+            m.mech(&u.d, u.x, y, u.z, u.yaw, pose, usize::from(i != subject));
+            continue;
+        }
         if !u.alive() {
             continue;
         }
@@ -377,11 +390,18 @@ pub fn draw(
             unsafe { r::DrawCircle3D(v(x, y + 1.20, z), 0.095, v(1., 0., 0.), 90., color(col)) }
         }
     }
-    crate::combat_fx::draw(b, cam, alpha, m.ink_fx, m.glow);
+    if let Some(shot) = &g.finish {
+        if let Some(impact) = shot.impact.as_ref().filter(|_| shot.ticks < mech_designer::flow::IMPACT_SHOT_TICKS) {
+            crate::combat_fx::finish_impact(impact, cam, shot.ticks);
+        }
+    } else {
+        crate::combat_fx::draw(b, cam, alpha, m.ink_fx, m.glow);
+    }
     unsafe {
         r::EndShaderMode();
         r::EndMode3D()
     }
+    if g.page == Page::Finish { return; }
     if target.alive() {
         let w = unsafe { r::GetScreenWidth() };
         let h = unsafe { r::GetScreenHeight() };

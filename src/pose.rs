@@ -66,6 +66,23 @@ impl Pose {
 
 static CLIPS: LazyLock<BTreeMap<String, Vec<[f32; 6]>>> =
     LazyLock::new(|| serde_json::from_str(include_str!("../assets/data/motion.json")).unwrap());
+
+pub fn victory(bot: &Bot, settle: f32, raise: f32) -> Pose {
+    let base = bot.d.parts[1] as usize;
+    let mut p = Pose {
+        pitch: 0.17 - 0.24 * settle,
+        twist: -0.16 + 0.38 * raise,
+        lift: -0.065 + 0.032 * settle,
+        ..Pose::default()
+    };
+    p.reach(0, -0.62 + 0.47 * settle, -0.21 - 0.13 * raise);
+    p.reach(1, 0.21 - 0.81 * raise, -0.24 - 0.54 * raise);
+    if base < 4 {
+        p.foot(base, 0, 0.07, 0., 0.);
+        p.foot(base, 1, -0.06, 0., 0.);
+    }
+    p
+}
 fn sample(name: &str, phase: f32) -> [f32; 5] {
     let clip = &CLIPS[name];
     let t = phase.clamp(0., 1.);

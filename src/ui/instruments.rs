@@ -179,7 +179,7 @@ impl Ui {
         } else if me.act == Action::Land {
             "落地硬直".to_string()
         } else if spectator {
-            "Y 切换机体 · 右摇杆转镜头".to_string()
+            "L1 / R1 切换机体".to_string()
         } else if practice {
             "START 暂停".to_string()
         } else if left == 0 {

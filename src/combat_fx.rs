@@ -424,6 +424,23 @@ impl Brush {
         }
     }
 }
+pub fn finish_impact(impact: &mech_designer::sim::Impact, cam: r::Camera3D, ticks: u32) {
+    let mut pen = Brush { eye: [cam.position.x, cam.position.y, cam.position.z], left: 512 };
+    unsafe {
+        r::rlDrawRenderBatchActive();
+        r::rlDisableDepthMask();
+        r::rlDisableBackfaceCulling();
+        r::rlBegin(4);
+    }
+    pen.contact_ink(impact, (ticks as f32 * 1.45 / impact.life() as f32).min(1.));
+    unsafe {
+        r::rlEnd();
+        r::rlDrawRenderBatchActive();
+        r::rlEnableBackfaceCulling();
+        r::rlEnableDepthMask();
+    }
+}
+
 pub fn draw(b: &Battle, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glow: r::Texture2D) {
     let mut pen = Brush {
         eye: [cam.position.x, cam.position.y, cam.position.z],

@@ -13,7 +13,12 @@ try{
 await page.goto(url+'?playtest=1&reward=1');await ready();await waitPage('Results');
 let s=await state();assert.ok(s.reward>=1&&s.reward<=14,`reward id ${s.reward}`);assert.equal(s.unlocked,1);
 await shot('livery-reward');
-await tap('KeyJ');await waitPage('Desk');
+await tap('Space');await tap('KeyJ');assert.equal((await state()).page,'Results');
+await tap('ArrowDown');await tap('Space');assert.equal((await state()).page,'Results');
+await tap('KeyP');await waitPage('ConfirmRematch');
+await tap('ArrowDown');await tap('Space');assert.equal((await state()).page,'ConfirmRematch');
+await tap('KeyJ');await waitPage('Results');
+await tap('KeyP');await waitPage('Desk');
 const awarded=s.reward;
 for(let i=0;i<5;i++)await tap('ArrowDown');await tap('Enter');await waitPage('Paint');
 for(let i=0;i<awarded;i++)await tap('ArrowRight');

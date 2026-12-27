@@ -225,7 +225,7 @@ impl Ui {
         let ty = y + (h - glyph) / 2;
         self.txt(tx, ty, label, 1, color);
     }
-    pub fn draw(&self, g: &Game, now: f32) {
+    pub fn draw(&self, g: &Game, now: f32, results_armed: bool) {
         let d = g.preview();
         if !matches!(g.page, Page::Desk | Page::Parts) && self.bench_selection.get().0 != g.page {
             self.bench_selection.set((g.page, 0, now));
@@ -551,12 +551,40 @@ impl Ui {
                     self.txt(25, 398, "两台对手静止不动，不会还手或被击坠，无限时。", 1, BRASS);
                     self.foot("左右 切换   Y 抽取机体   START 开始训练   B 返回")
                 } else if spectator {
-                    self.txt(25, 398, "四台机体全部由 AI 驾驶；Y 切换观战对象，右摇杆转动镜头。", 1, BRASS);
+                    self.txt(25, 398, "四台机体由 AI 驾驶；L1 / R1 切换机体，右摇杆转动镜头。", 1, BRASS);
                     self.foot("左右 切换   Y 抽取机体   START 开始观战   B 返回")
                 } else {
                     self.txt(25, 398, "队伍战力 6,000   限时 180 秒", 1, BRASS);
                     self.foot("左右 切换   Y 抽取机体   START 出击   B 返回")
                 }
+            }
+            Page::Finish => {
+                use mech_designer::{flow::{FINISH_TICKS, IMPACT_SHOT_TICKS}, sim::Outcome};
+                let shot = g.finish.as_ref().unwrap();
+                let b = g.battle.as_ref().unwrap();
+                let subject = &b.bots[shot.hero];
+                let impact = shot.impact.is_some() && shot.ticks < IMPACT_SHOT_TICKS;
+                let (title, hue) = if impact {
+                    ("终结一击", 0xffcb90)
+                } else {
+                    match b.outcome.unwrap() {
+                        Outcome::Draw => ("平局", 0xffcb90),
+                        Outcome::Winner(0) if g.mode != mech_designer::flow::MatchMode::Spectate =>
+                            ("我方胜利", 0x77e4ca),
+                        Outcome::Winner(1) if g.mode != mech_designer::flow::MatchMode::Spectate =>
+                            ("对方胜利", 0xffa389),
+                        Outcome::Winner(0) => ("青队胜利", 0x77e4ca),
+                        Outcome::Winner(_) => ("赤队胜利", 0xffa389),
+                    }
+                };
+                self.rect(0, 0, 640, 41, DEEP);
+                self.rect(0, 422, 640, 58, DEEP);
+                self.rect(19, 438, 3, 25, hue);
+                self.txt(29, 433, title, 3, hue);
+                if !impact {
+                    self.txt(144, 436, &subject.d.name, 2, 0xf6e7ca);
+                }
+                self.rect(0, 477, 640 * shot.ticks as i32 / FINISH_TICKS as i32, 3, hue);
             }
             Page::Fight | Page::Pause | Page::TrainingComplete => {
                 self.combat_hud(g);
@@ -746,9 +774,13 @@ impl Ui {
                     self.centered(320, 196, "沿用本场阵容和场地", 1, DIM);
                     self.line(148, 239, 344, "返回结算", g.row == 0);
                     self.line(148, 286, 344, "开始下一局", g.row == 1);
-                    self.foot("上下 选择   A 确认   B 取消")
+                    self.foot("上下 选择   START 确认   B 取消")
+                } else if !results_armed {
+                    self.foot("松开按键后继续")
+                } else if g.mode == mech_designer::flow::MatchMode::Spectate {
+                    self.foot("上下 选择   START 结束结算")
                 } else {
-                    self.foot("上下 选择   A 确认   B 返回工作台")
+                    self.foot("上下 选择   A 收藏   START 结束结算")
                 }
             }
         }
