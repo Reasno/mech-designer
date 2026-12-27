@@ -109,7 +109,7 @@ fn cost_and_proportional_respawn() {
     for _ in 0..125 {
         b.advance(Some(Cmd::default()))
     }
-    assert_eq!(b.bots[0].hp, restore(430, 350, 1850));
+    assert_eq!(b.bots[0].hp, restore(470, 350, 1850));
     assert!(b.bots[0].protect > 0.);
     b.bots[0].hp = 0;
     b.settle();

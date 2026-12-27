@@ -730,7 +730,7 @@ impl Battle {
                 2 => (5.5, 10.5),
                 3 => (9.0, 16.0),
                 4 => (2.2, 5.2),
-                5 => (4.5, 7.5),
+                5 => (5.0, 8.0),
                 _ => archetype_band,
             };
             let tank = b.d.p(2).n("tank");
@@ -1533,10 +1533,10 @@ impl Battle {
         // Kinetic/energy weapons briefly stall actuators on a clean hit.
         // Spread guns and volley pods keep their identity as damage patterns.
         let (slow_factor, slow_time) = match (k, alt) {
-            (0, true) => (0.65, 0.8),
-            (2, _) => (0.70, 0.7),
-            (3, _) => (0.60, 0.9),
-            (4, _) => (0.75, 0.8),
+            (0, true) => (0.55, 1.1),
+            (2, _) => (0.60, 1.0),
+            (3, _) => (0.50, 1.3),
+            (4, _) => (0.60, 1.1),
             _ => (1., 0.),
         };
         for n in 0..count {

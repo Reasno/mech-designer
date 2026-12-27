@@ -183,12 +183,12 @@ impl Battle {
             };
         let b = &mut self.bots[j];
         match kind {
-            0 => b.apply_slow(1.1, 0.55),
-            2 => b.apply_slow(1.3, 0.60),
+            0 => b.apply_slow(1.6, 0.45),
+            2 => b.apply_slow(1.8, 0.45),
             3 => {
-                b.apply_slow(1.5, 0.55);
+                b.apply_slow(2.0, 0.40);
                 if grounded {
-                    b.apply_root(0.45);
+                    b.apply_root(0.9);
                 }
             }
             _ => {}
@@ -314,8 +314,8 @@ impl Battle {
                         kind: 6,
                         alt: true,
                         home: arena::clear(self.map, p, q),
-                        slow: 0.70,
-                        slow_time: 0.8,
+                        slow: 0.55,
+                        slow_time: 1.2,
                     });
                 }
             }
@@ -418,7 +418,7 @@ mod tests {
                     assert_eq!(b.bots[1].shield, 15.);
                 }
                 _ => {
-                    assert_eq!(b.bots[0].fuel, 55.);
+                    assert_eq!(b.bots[0].fuel, 70.);
                     b.drill = true;
                     for _ in 0..255 {
                         b.advance(Some(Cmd::default()));
@@ -495,7 +495,7 @@ mod tests {
                     assert_eq!(b.bots[1].shield, 0.);
                 }
                 _ => {
-                    assert_eq!(b.bots[0].fuel, 55.);
+                    assert_eq!(b.bots[0].fuel, 70.);
                     assert_eq!(b.bots[0].overdrive, 0.);
                 }
             }

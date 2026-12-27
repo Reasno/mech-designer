@@ -301,7 +301,7 @@ mod parry_and_control {
         assert!(b.bots[1].root <= 0.);
         assert!(b.bots[1].slow > 0.);
         b.apply_kit_control(3, 1, 1);
-        assert!(b.bots[1].root > 0.4);
+        assert!(b.bots[1].root > 0.8);
         let z = b.bots[1].z;
         run(&mut b, Cmd { z: 1., ..Default::default() }, 12);
         assert!((b.bots[1].z - z).abs() < 0.01);

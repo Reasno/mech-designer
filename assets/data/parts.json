@@ -5,15 +5,15 @@
         "id": "core0",
         "name": "巡海侦舱",
         "cost": 300,
-        "hp": 430,
-        "armor": 0,
+        "hp": 470,
+        "armor": 2,
         "turn": 280
       },
       {
         "id": "core1",
         "name": "疾潮轻舱",
         "cost": 350,
-        "hp": 485,
+        "hp": 500,
         "armor": 3,
         "turn": 265
       },
@@ -37,16 +37,16 @@
         "id": "core4",
         "name": "海堤盾舱",
         "cost": 500,
-        "hp": 680,
-        "armor": 12,
+        "hp": 650,
+        "armor": 10,
         "turn": 190
       },
       {
         "id": "core5",
         "name": "镇渊重舱",
         "cost": 600,
-        "hp": 780,
-        "armor": 16,
+        "hp": 720,
+        "armor": 12,
         "turn": 160
       }
     ],
@@ -91,10 +91,10 @@
         "id": "base4",
         "name": "碾礁履带",
         "cost": 500,
-        "speed": 3.4,
+        "speed": 4.0,
         "step": 0.85,
         "landing": 0.18,
-        "accel": 16
+        "accel": 22
       },
       {
         "id": "base5",
@@ -157,8 +157,8 @@
         "name": "长航堆芯",
         "cost": 600,
         "tank": 150,
-        "charge": 36,
-        "dash": 9.2,
+        "charge": 50,
+        "dash": 10.6,
         "rise_cost": 23
       }
     ],
@@ -211,11 +211,11 @@
         "contact_width": 0.33,
         "name": "裂甲束炮",
         "cost": 450,
-        "damage": 104,
+        "damage": 96,
         "cooldown": 0.95,
         "sub_damage": 132,
         "sub_cd": 2.1,
-        "range": 20,
+        "range": 19,
         "main": "直束迟滞",
         "alt": "扫束迟滞"
       },
@@ -239,7 +239,7 @@
         "contact_width": 0.33,
         "name": "多联散炮",
         "cost": 600,
-        "damage": 118,
+        "damage": 124,
         "cooldown": 1.05,
         "sub_damage": 140,
         "sub_cd": 2.4,
@@ -287,13 +287,13 @@
         "effect": "震击落点，减速定身",
         "windup": 0.7,
         "range": 12,
-        "power": 178
+        "power": 190
       },
       {
         "id": "kit4",
         "name": "堡垒护幕",
         "cost": 500,
-        "cooldown": 14,
+        "cooldown": 15,
         "effect": "护己护友，免疫控制",
         "windup": 0.22,
         "range": 3,
@@ -307,7 +307,7 @@
         "effect": "回充喷射，主副射加速",
         "windup": 0.26,
         "range": 0,
-        "power": 55
+        "power": 70
       }
     ]
   ]
