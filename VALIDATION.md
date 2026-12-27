@@ -97,7 +97,7 @@ ARM64 掌机包、WASM 浏览器包及共享资源包均已构建并通过审计
 
 ## 包体与实机范围
 
-- 本地包的应用 ID 为 `com.reasno.mech-designer`，版本为 `0.1.0`。核对文件清单、逐项 CHECKSUMS、共享包大小与 SHA-256、ELF64 AArch64 机器类型与 Runtime raylib ABI、WASM 版本头、宿主路径和凭据特征。掌机包、浏览器包和共享包均通过 `SHA256SUMS.txt` 校验。
+- 本地包的应用 ID 为 `com.reasno.mech-designer`，版本为 `0.2.0`。核对文件清单、逐项 CHECKSUMS、共享包大小与 SHA-256、ELF64 AArch64 机器类型与 Runtime raylib ABI、WASM 版本头、宿主路径和凭据特征。掌机包、浏览器包和共享包均通过 `SHA256SUMS.txt` 校验。
 - R36S 直装包包含 143 个待安装文件。安装器会备份已有机库存档并逐项核验设备上的程序和资源。
 
 ## 复现入口

@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
-pkg=Mech-Designer-R36S-0.1.0.gzl
+pkg=@PACKAGE_NAME@
 sha=@PACKAGE_SHA256@
 host=${GIZLET_SSH_HOST:-}
 if [[ -z "$host" ]]; then read -r -p '请输入掌机的 IP 或 .local 主机名：' host; fi

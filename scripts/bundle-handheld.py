@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(dir=dist) as d:
     launcher=tmp/'安装机甲设计师.command'
     template=(root/'scripts/install-r36s.command.in').read_text()
     assert template.count('@PACKAGE_SHA256@')==1
-    launcher.write_text(template.replace('@PACKAGE_SHA256@',checksum).replace('Mech-Designer-R36S-0.1.0.gzl',p.name))
+    launcher.write_text(template.replace('@PACKAGE_SHA256@',checksum).replace('@PACKAGE_NAME@',p.name))
     launcher.chmod(0o755)
     bundle=tmp/'Mech-Designer-R36S-Installer.zip'
     with ZipFile(bundle,'w',ZIP_DEFLATED) as z:
