@@ -24,6 +24,18 @@ pub struct Entry {
     #[serde(default)]
     pub stats: CareerStats,
 }
+/// The workbench state restored on launch: the assembly on the bench, the
+/// garage slot it edits (if any), menu focus and orientation.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct BenchState {
+    pub designer: Design,
+    #[serde(default)]
+    pub edit: Option<u32>,
+    #[serde(default)]
+    pub row: usize,
+    #[serde(default)]
+    pub turn: f32,
+}
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Garage {
     schema: u8,
@@ -31,6 +43,8 @@ pub struct Garage {
     pub entries: Vec<Entry>,
     #[serde(default)]
     pub unlocked: Vec<u8>,
+    #[serde(default)]
+    pub bench: Option<BenchState>,
 }
 impl Default for Garage {
     fn default() -> Self {
@@ -39,6 +53,7 @@ impl Default for Garage {
             next: 1,
             entries: vec![],
             unlocked: vec![],
+            bench: None,
         }
     }
 }
@@ -163,6 +178,27 @@ mod tests {
         assert_eq!(parsed.entries[0].id, id);
         assert_eq!(parsed.entries[0].stats.matches, 0);
         assert_eq!(parsed.entries[0].stats.win_rate(), None);
+    }
+    #[test]
+    fn bench_state_roundtrips_and_older_saves_default_to_none() {
+        let mut g = Garage::default();
+        g.bench = Some(BenchState {
+            designer: Design::default(),
+            edit: Some(1),
+            row: 6,
+            turn: 1.25,
+        });
+        let parsed = Garage::parse(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert_eq!(parsed.bench.as_ref().unwrap().row, 6);
+        assert_eq!(parsed.bench.as_ref().unwrap().edit, Some(1));
+        let old = serde_json::json!({
+            "schema": 1,
+            "next": 1,
+            "entries": [],
+            "unlocked": []
+        })
+        .to_string();
+        assert!(Garage::parse(&old).unwrap().bench.is_none());
     }
     #[test]
     fn record_match_aggregates_and_rename_validates() {

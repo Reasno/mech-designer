@@ -26,6 +26,13 @@ try {
         for (const key of keys) await tap(key);
         await tap('Enter');
     };
+    // Row 8 opens the library; the restored bench focus may already sit there.
+    const gotoLibrary = async () => {
+        const row = await page.evaluate(() => globalThis.mechState.row);
+        for (let i = 0; i < (row - 8 + 10) % 10; i++) await tap('ArrowUp');
+        await tap('Enter');
+        await at('Library');
+    };
     const saved = () => page.evaluate(async () => JSON.parse(await gizletInput.storage.getItem('mech.designer')));
     const shot = name => page.screenshot({ path: path.join(out, name + '.png') });
     const verifyBattleName = async (name, label) => {
@@ -91,8 +98,7 @@ try {
 
     await page.reload();
     await at('Desk');
-    await choose('ArrowUp', 'ArrowUp');
-    await at('Library');
+    await gotoLibrary();
     await shot('garage');
     assert.deepEqual((await saved()).entries, copies);
     await tap('KeyU');
@@ -105,9 +111,9 @@ try {
     assert.notEqual(libraryCopy[2].id, copies[0].id);
     assert.deepEqual(libraryCopy[2].design, { ...copies[0].design, name: copies[0].design.name + 'V2' });
 
+    // Returning to the desk after saving resets focus to the first row.
+    await gotoLibrary();
     // Select renames the selected slot; the career record is untouched.
-    await choose('ArrowUp', 'ArrowUp');
-    await at('Library');
     const career = { kills: 9, deaths: 4, wins: 5, matches: 10 };
     await page.evaluate(d => {
         const g = JSON.parse(gizletInput.storage.getItem('mech.designer'));
@@ -116,8 +122,8 @@ try {
     }, career);
     await page.reload();
     await at('Desk');
-    await choose('ArrowUp', 'ArrowUp');
-    await at('Library');
+    // The library row was focused when the bench snapshot was last written.
+    await gotoLibrary();
     await tap('KeyO');
     await at('Name');
     await tap('KeyU');

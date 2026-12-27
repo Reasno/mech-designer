@@ -63,4 +63,20 @@ await page.screenshot({path:path.join(out,'battle-setup-lineup.png')});
 await tap(13);await tap(1);await wait(()=>mechState.page==='Bracket');
 await tap(0);await wait(()=>mechState.page==='Brief');
 await tap(0);await wait(()=>mechState.page==='Desk');
-console.log('PASS: standard gamepad A / D-pad / Start; half-stick movement; vertical navigation, horizontal editing, bumpers cycle mode; 12-character name; safe backup recovery; blur pause; double-corrupt recovery.')}finally{await b.close()}
+// 工作台记忆：改动部件、选中行与朝向，失焦落盘后刷新应恢复同一工作台。
+await tap(13);await tap(1);await wait(()=>mechState.page==='Parts');
+const partBefore=(await state()).visual[1];
+await tap(13);await page.waitForFunction(p=>mechState.visual[1]!==p,partBefore,{timeout:8000});
+await tap(1);await wait(()=>mechState.page==='Desk'&&mechState.row===1);
+await tap(5);await tap(5);await tap(5);
+await page.evaluate(()=>dispatchEvent(new Event('blur')));
+await wait(()=>{const s=JSON.parse(gizletInput.storage.getItem('mech.designer')||'{}');return s.bench&&s.bench.row===1&&s.bench.turn>0.5});
+const bench=await page.evaluate(()=>JSON.parse(gizletInput.storage.getItem('mech.designer')).bench);
+assert.equal(bench.designer.parts[1],(await state()).visual[1]);
+await page.reload();
+await wait(()=>globalThis.mechState?.page==='Desk');
+const restored=await state();
+assert.equal(restored.row,1);
+assert.equal(restored.visual[1],bench.designer.parts[1]);
+assert.ok(Math.abs(restored.benchTurn-bench.turn)<0.2,'workbench orientation aligns after reload');
+console.log('PASS: standard gamepad A / D-pad / Start; half-stick movement; vertical navigation, horizontal editing, bumpers cycle mode; 12-character name; safe backup recovery; blur pause; double-corrupt recovery; workbench persistence.')}finally{await b.close()}

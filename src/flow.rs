@@ -1,5 +1,5 @@
 use crate::{
-    garage::{CAPACITY, Garage},
+    garage::{BenchState, CAPACITY, Garage},
     ime::{Ime, ImeAction},
     parts::{Design, LIVERIES, Rng},
     sim::{Battle, Cmd, Impact, ImpactKind, Outcome, score},
@@ -231,6 +231,7 @@ pub struct Game {
     pub reward: Option<u8>,
 }
 
+const DESK_ROWS: usize = 10;
 pub const VICTORY_TICKS: u32 = 102;
 
 pub struct Finish {
@@ -276,7 +277,7 @@ impl Game {
     pub fn new(garage: Garage, seed: u64) -> Self {
         let designer = Design::default();
         let mut lineup_rng = Rng(seed ^ 0x9E3779B97F4A7C15);
-        Self {
+        let mut game = Self {
             page: Page::Desk,
             row: 0,
             slot: 0,
@@ -319,7 +320,39 @@ impl Game {
             camera_hold: 0.,
             paint: 0,
             reward: None,
+        };
+        game.restore_bench();
+        game
+    }
+    /// Snapshot of the workbench, only while the desk is on screen.
+    pub fn bench_snapshot(&self) -> Option<BenchState> {
+        (self.page == Page::Desk).then(|| BenchState {
+            designer: self.designer.clone(),
+            edit: self.edit,
+            row: self.row.min(DESK_ROWS - 1),
+            turn: self.turn.rem_euclid(std::f32::consts::TAU),
+        })
+    }
+    /// Restore the workbench left behind by the previous session. Invalid
+    /// blueprints are discarded; a missing garage slot drops only the edit link.
+    fn restore_bench(&mut self) {
+        let Some(saved) = self.garage.bench.take() else {
+            return;
+        };
+        if !saved.designer.valid() || !self.garage.owns(saved.designer.livery) {
+            return;
         }
+        self.designer = saved.designer;
+        self.edit = saved
+            .edit
+            .filter(|id| self.garage.entries.iter().any(|e| e.id == *id));
+        self.row = saved.row.min(DESK_ROWS - 1);
+        self.turn = if saved.turn.is_finite() {
+            saved.turn.rem_euclid(std::f32::consts::TAU)
+        } else {
+            0.
+        };
+        self.garage.bench = self.bench_snapshot();
     }
     pub fn go(&mut self, p: Page) {
         if p != Page::Finish {
@@ -1639,5 +1672,94 @@ mod name_tests {
             tap(&mut g, 10); // q
         }
         assert_eq!(g.typed.chars().count(), NAME_LIMIT);
+    }
+}
+
+#[cfg(test)]
+mod bench_tests {
+    use super::*;
+
+    fn bench_garage(designer: Design, edit: Option<u32>, row: usize, turn: f32) -> Garage {
+        let mut garage = Garage::default();
+        garage.bench = Some(BenchState {
+            designer,
+            edit,
+            row,
+            turn,
+        });
+        garage
+    }
+
+    #[test]
+    fn restores_the_last_workbench_on_launch() {
+        let mut garage = Garage::default();
+        let id = garage.store(Design::default(), None).unwrap();
+        garage.bench = Some(BenchState {
+            designer: Design {
+                name: "赤岩试作".into(),
+                parts: [5, 4, 3, 2, 1],
+                livery: 0,
+            },
+            edit: Some(id),
+            row: 6,
+            turn: 2.5,
+        });
+        let g = Game::new(garage, 3);
+        assert_eq!(g.page, Page::Desk);
+        assert_eq!(g.designer.parts, [5, 4, 3, 2, 1]);
+        assert_eq!(g.designer.name, "赤岩试作");
+        assert_eq!(g.edit, Some(id));
+        assert_eq!(g.row, 6);
+        assert!((g.turn - 2.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn missing_slot_and_out_of_range_focus_are_normalized() {
+        let garage = bench_garage(Design::default(), Some(99), 42, f32::NAN);
+        let g = Game::new(garage, 3);
+        assert!(g.edit.is_none());
+        assert_eq!(g.row, DESK_ROWS - 1);
+        assert_eq!(g.turn, 0.);
+    }
+
+    #[test]
+    fn invalid_blueprint_discards_the_saved_workbench() {
+        let bad = Design {
+            name: "越界机体".into(),
+            parts: [6, 0, 0, 0, 0],
+            livery: 0,
+        };
+        let garage = bench_garage(bad, None, 3, 1.);
+        let g = Game::new(garage, 3);
+        assert_eq!(g.designer, Design::default());
+        assert!(g.garage.bench.is_none());
+    }
+
+    #[test]
+    fn unowned_livery_discards_the_saved_workbench() {
+        let mut garage = Garage::default();
+        garage.unlocked = vec![3];
+        let designer = Design {
+            name: "涂装未拥有".into(),
+            parts: [0, 0, 0, 0, 0],
+            livery: 11,
+        };
+        garage.bench = Some(BenchState {
+            designer,
+            edit: None,
+            row: 3,
+            turn: 1.,
+        });
+        let g = Game::new(garage, 3);
+        assert_eq!(g.designer.livery, Design::default().livery);
+        assert!(g.garage.bench.is_none());
+    }
+
+    #[test]
+    fn snapshot_only_exposed_while_on_the_desk() {
+        let mut g = Game::new(Garage::default(), 3);
+        assert!(g.bench_snapshot().is_some());
+        g.go(Page::Brief);
+        assert!(g.bench_snapshot().is_none());
     }
 }

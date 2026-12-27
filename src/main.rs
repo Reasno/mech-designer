@@ -8,6 +8,7 @@ mod ui;
 use gizlet_device_input::{Button as B, Input};
 use mech_designer::{
     flow::{Game, Key, MatchMode, Page},
+    garage::BenchState,
     sim::{Battle, Cmd, DT},
 };
 use raylib_sys as r;
@@ -43,8 +44,35 @@ struct App {
     presented: f64,
     pending: Cmd,
     frames: u64,
+    workbench_saved: Option<BenchState>,
+    #[cfg(target_os = "emscripten")]
+    workbench_timer: f32,
+    #[cfg(target_os = "emscripten")]
+    was_active: bool,
 }
 impl App {
+    /// Persist the garage together with the current workbench snapshot.
+    /// `force` also writes when only the workbench (focus or orientation)
+    /// changed; native sessions otherwise flush on exit.
+    fn persist_garage(&mut self, force: bool) {
+        if self.bench.is_some() {
+            return;
+        }
+        if let Some(snapshot) = self.g.bench_snapshot() {
+            self.g.garage.bench = Some(snapshot);
+        }
+        let workbench_changed = self.g.garage.bench != self.workbench_saved;
+        if !self.g.dirty && !(force && workbench_changed) {
+            return;
+        }
+        match platform::save(&self.g.garage) {
+            Ok(()) => {
+                self.g.dirty = false;
+                self.workbench_saved = self.g.garage.bench.clone();
+            }
+            Err(e) => self.g.message = e,
+        }
+    }
     fn frame(&mut self) {
         let dt = unsafe { r::GetFrameTime() }.clamp(0., 0.15);
         self.clock += dt;
@@ -236,12 +264,26 @@ impl App {
         self.prior_axis = axis;
         self.prior_r_axis = r_axis;
         self.previous = f.mapped.bits();
-        if self.g.dirty && self.bench.is_none() {
-            match platform::save(&self.g.garage) {
-                Ok(()) => self.g.dirty = false,
-                Err(e) => self.g.message = e,
+        #[cfg(target_os = "emscripten")]
+        {
+            if !active && self.was_active {
+                self.persist_garage(true);
+            }
+            self.was_active = active;
+            if old != self.g.page {
+                self.persist_garage(true);
+            }
+            if self.g.page == Page::Desk {
+                self.workbench_timer += dt;
+                if self.workbench_timer >= 1.2 {
+                    self.workbench_timer = 0.;
+                    self.persist_garage(true);
+                }
+            } else {
+                self.workbench_timer = 0.;
             }
         }
+        self.persist_garage(false);
         if let Some(m) = self.music {
             unsafe { r::UpdateMusicStream(m) }
         }
@@ -405,6 +447,7 @@ impl App {
             }
             state["paused"] = (self.g.page == Page::Pause).into();
             state["camera"] = serde_json::json!([self.g.view, self.g.pitch]);
+            state["benchTurn"] = self.g.turn.into();
             if let Some(shot) = &self.g.finish {
                 state["finish"] = serde_json::json!([shot.ticks, shot.hero, shot.impact.is_some() as u8]);
                 state["finishDuration"] = shot.duration().into();
@@ -671,6 +714,8 @@ fn main() {
         g.dirty = false;
         g.battle.as_mut().unwrap().bots[0].meter = 100.;
     }
+    let initial_turn = g.turn;
+    let workbench_saved = g.garage.bench.clone();
     #[allow(unused_mut)]
     let mut app = Box::new(App {
         g,
@@ -682,7 +727,7 @@ fn main() {
         prior_r_axis: (0, 0),
         accum: 0.,
         clock: 0.,
-        bench_turn: 0.,
+        bench_turn: initial_turn,
         technique_preview: None,
         preview_accum: 0.,
         last_jump: -1.,
@@ -699,15 +744,18 @@ fn main() {
         presented: 0.,
         pending: Cmd::default(),
         frames: 0,
+        workbench_saved,
+        #[cfg(target_os = "emscripten")]
+        workbench_timer: 0.,
+        #[cfg(target_os = "emscripten")]
+        was_active: true,
     });
     #[cfg(not(target_os = "emscripten"))]
     {
         while !unsafe { r::WindowShouldClose() } && !app.g.exit {
             app.frame()
         }
-        if app.bench.is_none() {
-            let _ = platform::save(&app.g.garage);
-        }
+        app.persist_garage(true);
         drop(app);
         unsafe {
             r::CloseAudioDevice();
@@ -727,6 +775,7 @@ fn main() {
         unsafe extern "C" fn tick(ptr: *mut std::ffi::c_void) {
             let a = unsafe { &mut *ptr.cast::<App>() };
             if a.g.exit {
+                a.persist_garage(true);
                 a.g.exit = false;
                 a.g.go(Page::Desk)
             }
