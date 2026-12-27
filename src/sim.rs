@@ -94,6 +94,7 @@ pub struct Cmd {
     pub rise: bool,
     pub dash: bool,
     pub step: bool,
+    pub step_held: bool,
     pub guard: bool,
     pub lock: bool,
     pub burst: bool,
@@ -991,6 +992,7 @@ impl Battle {
             dash: twin_follow
                 || (!threat && d > if b.burst_kind() == BurstKind::Raging { 12. } else { 10. } && clock % 100 < 6),
             step: step && !answer_close,
+            step_held: false,
             guard,
             lock: change,
             burst: b.meter >= 100.,
@@ -1134,6 +1136,7 @@ impl Battle {
             if !c.guard {
                 b.guard_needs_release = false;
             }
+            let was_stepping = b.act == Action::Step;
             b.recover_action();
             let mut reeling = matches!(b.act, Action::Stagger | Action::GuardBreak | Action::Down);
             if c.burst && b.meter >= 100. && b.protect == 0. && !reeling && b.act!=Action::ShieldBash {
@@ -1190,7 +1193,17 @@ impl Battle {
                 1.
             };
             let control = b.control_scale();
-            if (c.step || c.dash)
+            if was_stepping && b.act == Action::Idle && c.step_held && !c.step && !c.dash
+                && b.root <= 0. && !b.hot && b.fuel > 0.
+            {
+                // Extend the initial step without refreshing its dodge.
+                if mx.hypot(mz) >= 0.05 {
+                    (b.dx, b.dz) = norm(mx, mz);
+                }
+                b.act = Action::Step;
+                b.hold = DT;
+                b.fuel -= step_cost * DT / STEP_TIME;
+            } else if (c.step || c.dash)
                 && b.root <= 0.
                 && (cancel || (second && c.dash && b.act==Action::Dash))
                 && !b.hot
@@ -2302,6 +2315,51 @@ mod contact_tests {
         assert_eq!(step, [15., 18., 22.]);
         assert!(recovery[1] < recovery[0] && recovery[1] < recovery[2]);
     }
+    #[test]
+    fn held_step_keeps_speed_and_spends_fuel_without_resetting_enemy_aim() {
+        let mut tapped = duel();
+        tapped.drill = true;
+        let mut held = duel();
+        held.drill = true;
+        let start = held.bots[0].pos();
+        let input = Cmd { x: 1., ..Cmd::default() };
+        for battle in [&mut tapped, &mut held] {
+            battle.advance(Some(Cmd { step: true, ..input }));
+        }
+        let initial_fuel = held.bots[0].fuel;
+        let keep_held = Cmd { step_held: true, ..input };
+        for _ in 1..24 {
+            tapped.advance(Some(input));
+            held.advance(Some(keep_held));
+        }
+        let distance = |b: &Battle| (b.bots[0].x - start[0]).hypot(b.bots[0].z - start[2]);
+        assert_eq!(tapped.bots[0].act, Action::Idle);
+        assert_eq!(held.bots[0].act, Action::Step);
+        assert!(distance(&held) > distance(&tapped));
+        assert!(held.bots[0].fuel < initial_fuel && tapped.bots[0].fuel >= initial_fuel);
+        assert_eq!(held.bots[0].aim_gen, 1);
+        eprintln!("tap: {:.2}H / {:.2} fuel; hold: {:.2}H / {:.2} fuel",
+            distance(&tapped), tapped.bots[0].fuel, distance(&held), held.bots[0].fuel);
+
+        held.advance(Some(input));
+        assert_eq!(held.bots[0].act, Action::Idle);
+        held.advance(Some(Cmd { step: true, ..input }));
+        assert_eq!(held.bots[0].act, Action::Step);
+        for _ in 0..120 {
+            held.advance(Some(keep_held));
+            if held.bots[0].hot {
+                break;
+            }
+        }
+        assert!(held.bots[0].hot);
+        assert_eq!(held.bots[0].fuel, 0.);
+        for _ in 0..120 {
+            held.advance(Some(keep_held));
+            assert_ne!(held.bots[0].act, Action::Step);
+        }
+        assert!(!held.bots[0].hot);
+    }
+
     #[test]
     fn heavy_guard_sets_up_one_counter_volley() {
         let mut b = duel();

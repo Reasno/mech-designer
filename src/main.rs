@@ -159,6 +159,7 @@ impl App {
             sub: held(B::R1),
             skill: edge(B::R2),
             step: edge(B::L2),
+            step_held: held(B::L2),
             guard: held(B::L1),
             jump: k.b,
             rise: held(B::B),
@@ -517,6 +518,7 @@ impl App {
                     })
                     .into();
                 state["action"] = format!("{:?}", me.act).into();
+                state["fuel"] = me.fuel.into();
                 state["guarding"] = me.guard.into();
                 state["shieldCounter"] = me.shield_counter_ready().into();
                 state["slow"] = me.slow.into();

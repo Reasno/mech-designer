@@ -35,6 +35,17 @@ try{
     assert(frames.some(s=>s.contacts.some(([kind,born])=>kind==='Hit'&&s.tick-born<=3)&&s.targetAction==='Stagger'),'shot staggers target '+k);
     assert.equal(frames.at(-1).targetAction,'Idle','target recovers after the volley '+k);
     console.log('weapon',k,'frames',frames.length,'hp',frames[0].hp,'->',frames.at(-1).hp);
+    if(k===5) {
+        await page.keyboard.down('KeyZ');
+        await page.waitForFunction(()=>mechState.action==='Step',null,{timeout:3000});
+        const started=await page.evaluate(()=>mechState.fuel);
+        await ticks(22);
+        const sustained=await page.evaluate(()=>mechState);
+        assert.equal(sustained.action,'Step','held L2 extends the short step');
+        assert(sustained.fuel<started,'holding L2 continues using fuel');
+        await page.keyboard.up('KeyZ');
+        await page.waitForFunction(()=>mechState.action!=='Step',null,{timeout:3000});
+    }
     if(k===0){
         await page.keyboard.down('KeyQ');
         await page.waitForFunction(()=>mechState.guarding,null,{timeout:3000});
