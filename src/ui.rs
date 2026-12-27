@@ -589,7 +589,7 @@ impl Ui {
                     }
                 } else if let Some(tutorial) = &g.tutorial {
                     let lesson = tutorial.lesson;
-                    let (title, prompt) = lesson.prompt();
+                    let (title, prompt) = tutorial.prompt();
                     self.rect(83, 66, 474, 86, DEEP);
                     self.rect(83, 66, 4, 86, BRASS);
                     self.txt(
@@ -600,7 +600,7 @@ impl Ui {
                         INK,
                     );
                     self.txt(97, 103, prompt, 0, INK);
-                    self.txt(97, 126, &format!("键盘  {}", lesson.keyboard()), 0, 0xc5d6c7);
+                    self.txt(97, 126, &format!("键盘  {}", tutorial.keyboard()), 0, 0xc5d6c7);
                 }
             }
             Page::Results => {

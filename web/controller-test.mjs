@@ -79,4 +79,23 @@ const restored=await state();
 assert.equal(restored.row,1);
 assert.equal(restored.visual[1],bench.designer.parts[1]);
 assert.ok(Math.abs(restored.benchTurn-bench.turn)<0.2,'workbench orientation aligns after reload');
-console.log('PASS: standard gamepad A / D-pad / Start; half-stick movement; vertical navigation, horizontal editing, bumpers cycle mode; 12-character name; safe backup recovery; blur pause; double-corrupt recovery; workbench persistence.')}finally{await b.close()}
+// Teach a fresh L2 hold after the directional sidestep, then require release.
+const buttons=(...held)=>page.evaluate(held=>{testPad.held=held},held);
+const ticks=async n=>page.waitForFunction(end=>mechState.tick>=end,(await state()).tick+n,{timeout:8000});
+await tap(8);await wait(()=>mechState.page==='Brief');await tap(4);await tap(4);
+await wait(()=>mechState.mode==='Tutorial');await tap(9);await wait(()=>mechState.lesson===1);
+await buttons(12);await wait(()=>mechState.lesson===2);await buttons();
+await buttons(0);await wait(()=>mechState.lesson===3);await buttons();await ticks(3);
+await buttons(0);await wait(()=>mechState.lesson===4);await buttons();await ticks(3);
+await buttons(0);await ticks(3);await buttons();await ticks(3);await buttons(0);
+await wait(()=>mechState.lesson===5);await buttons();await ticks(90);
+await buttons(15,6);await wait(()=>mechState.lesson===6);
+await buttons(6);await ticks(24);
+assert.equal((await state()).action,'Idle','holding through the sidestep must not start the next lesson');
+await buttons();await ticks(90);
+await buttons(6);await wait(()=>mechState.action==='Step');const fuel=(await state()).fuel;
+await ticks(24);const boosting=await state();
+assert.equal(boosting.action,'Step');assert.ok(boosting.fuel<fuel);assert.equal(boosting.lesson,6);
+await page.screenshot({path:path.join(out,'tutorial-boost.png')});
+await buttons();await wait(()=>mechState.lesson===7 && mechState.action!=='Step');
+console.log('PASS: standard gamepad A / D-pad / Start; half-stick movement; vertical navigation, horizontal editing, bumpers cycle mode; 12-character name; safe backup recovery; blur pause; double-corrupt recovery; workbench persistence; tutorial L2 hold and release.')}finally{await b.close()}

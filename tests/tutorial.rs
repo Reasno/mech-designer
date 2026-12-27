@@ -102,11 +102,39 @@ fn tutorial_runs_in_order_without_moving_targets_or_writing_progress() {
         Cmd {
             x: 1.,
             step: true,
+            step_held: true,
             ..idle
         },
-        Lesson::Main,
+        Lesson::Boost,
         150,
     );
+    let held_l2 = Cmd { step_held: true, ..idle };
+    let press_l2 = Cmd { step: true, ..held_l2 };
+    for _ in 0..90 {
+        g.simulate(held_l2);
+    }
+    assert_eq!(lesson(&g), Lesson::Boost);
+    assert_eq!(g.battle.as_ref().unwrap().bots[0].act, Action::Idle,
+        "the side step must be released before starting the boost lesson");
+    g.simulate(idle);
+    g.simulate(press_l2);
+    g.simulate(idle);
+    for _ in 0..90 {
+        g.simulate(idle);
+    }
+    assert_eq!(lesson(&g), Lesson::Boost, "a tap cannot pass the boost lesson");
+    g.simulate(press_l2);
+    let boost_fuel = g.battle.as_ref().unwrap().bots[0].fuel;
+    for _ in 0..24 {
+        g.simulate(held_l2);
+    }
+    let bot = &g.battle.as_ref().unwrap().bots[0];
+    assert_eq!(bot.act, Action::Step);
+    assert!(bot.fuel < boost_fuel);
+    assert_eq!(lesson(&g), Lesson::Boost);
+    assert!(g.tutorial.as_ref().unwrap().prompt().1.starts_with("松开"));
+    g.simulate(idle);
+    assert_eq!(lesson(&g), Lesson::Main);
     hold_until(
         &mut g,
         Cmd {

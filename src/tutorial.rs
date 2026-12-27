@@ -4,6 +4,7 @@ use crate::{
 };
 
 pub const MAP: usize = 0;
+const BOOST_PRACTICE_TICKS: f32 = 12.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lesson {
@@ -12,6 +13,7 @@ pub enum Lesson {
     Rise,
     Dash,
     Step,
+    Boost,
     Main,
     Sub,
     Switch,
@@ -23,12 +25,13 @@ pub enum Lesson {
 }
 
 impl Lesson {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Move,
         Self::Jump,
         Self::Rise,
         Self::Dash,
         Self::Step,
+        Self::Boost,
         Self::Main,
         Self::Sub,
         Self::Switch,
@@ -48,6 +51,7 @@ impl Lesson {
             Self::Rise => ("喷射升空", "松开 B，再按住 B 持续向上飞。"),
             Self::Dash => ("喷射冲刺", "快速点按两次 B，向前冲刺。"),
             Self::Step => ("侧步", "冲刺结束后，按住方向，再点按 L2。"),
+            Self::Boost => ("持续加速", "长按 L2 加速，燃料会持续下降。"),
             Self::Main => ("主武装", "按 A，发射一次主武装。"),
             Self::Sub => ("副武装", "按 R1，等副武装出膛。"),
             Self::Switch => ("切换锁定", "按 Y，将准星切到另一台靶机。"),
@@ -63,6 +67,7 @@ impl Lesson {
             Self::Move => "WASD / 方向键",
             Self::Jump | Self::Rise | Self::Dash => "J",
             Self::Step => "Z + 方向",
+            Self::Boost => "长按 Z",
             Self::Main => "空格",
             Self::Sub => "E",
             Self::Switch => "U",
@@ -76,6 +81,7 @@ impl Lesson {
     fn held(self, c: Cmd) -> bool {
         match self {
             Self::Jump | Self::Rise | Self::Dash => c.rise || c.jump,
+            Self::Boost => c.step || c.step_held,
             Self::Main => c.shoot,
             Self::Sub => c.sub,
             Self::Melee => c.melee,
@@ -106,6 +112,27 @@ impl Default for Tutorial {
 }
 
 impl Tutorial {
+    fn boost_ready_to_release(&self) -> bool {
+        self.lesson == Lesson::Boost && self.progress >= BOOST_PRACTICE_TICKS
+    }
+
+    pub fn prompt(&self) -> (&'static str, &'static str) {
+        let (title, prompt) = self.lesson.prompt();
+        if self.boost_ready_to_release() {
+            (title, "松开 L2，结束加速。")
+        } else {
+            (title, prompt)
+        }
+    }
+
+    pub fn keyboard(&self) -> &'static str {
+        if self.boost_ready_to_release() {
+            "松开 Z"
+        } else {
+            self.lesson.keyboard()
+        }
+    }
+
     pub(crate) fn pause(&mut self) {
         self.manual_pause = self.lesson == Lesson::Pause;
     }
@@ -136,6 +163,10 @@ impl Tutorial {
                     self.dash_tapped |= input.jump;
                 }
                 Lesson::Step => c.step = input.step && c.x.hypot(c.z) > 0.05,
+                Lesson::Boost => {
+                    c.step = input.step;
+                    c.step_held = input.step_held;
+                }
                 Lesson::Main => c.shoot = input.shoot,
                 Lesson::Sub => c.sub = input.sub,
                 Lesson::Switch => c.lock = input.lock,
@@ -171,6 +202,18 @@ impl Tutorial {
             }
             Lesson::Dash => c.dash && me.act == Action::Dash && moved > 0.01,
             Lesson::Step => me.aim_gen != aim && moved > 0.01,
+            Lesson::Boost => {
+                if self.progress >= BOOST_PRACTICE_TICKS {
+                    !self.lesson.held(input) && me.act != Action::Step
+                } else {
+                    if c.step_held && me.act == Action::Step && me.aim_gen == aim && me.fuel < fuel {
+                        self.progress += 1.;
+                    } else {
+                        self.progress = 0.;
+                    }
+                    false
+                }
+            }
             Lesson::Main | Lesson::Sub => b
                 .releases
                 .iter()
