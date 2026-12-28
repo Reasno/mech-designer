@@ -115,7 +115,7 @@ impl Bot {
         mut aa: f32,
         grounded: bool,
     ) -> (f32, f32, f32) {
-        if self.act != Action::Idle || !grounded {
+        if !matches!(self.act, Action::Idle | Action::Takeoff) || !grounded {
             return (wx, wz, aa);
         }
         let v = self.vx.hypot(self.vz);

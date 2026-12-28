@@ -372,8 +372,6 @@ impl Bot {
     fn take_off(&mut self) {
         self.act = Action::Takeoff;
         self.hold = TAKEOFF_TIME;
-        self.vx = 0.;
-        self.vz = 0.;
     }
     pub fn recovery_can_cancel(&self) -> bool {
         let span = match self.act {
@@ -1397,7 +1395,9 @@ impl Battle {
                     (0., 0.)
                 }
             } else {
-                let speed = if hard || b.act.committed() {
+                // Takeoff locks attacks and cancels but keeps run momentum.
+                let takeoff_mobile = b.act == Action::Takeoff;
+                let speed = if hard || (b.act.committed() && !takeoff_mobile) {
                     0.
                 } else {
                     b.d.p(1).n("speed")
@@ -1413,7 +1413,9 @@ impl Battle {
                 };
                 (mx * speed, mz * speed)
             };
-            let aa = if b.act.committed() || matches!(b.act, Action::Dash | Action::Step | Action::Melee | Action::ShieldBash) {
+            let aa = if (b.act.committed() && b.act != Action::Takeoff)
+                || matches!(b.act, Action::Dash | Action::Step | Action::Melee | Action::ShieldBash)
+            {
                 1000.
             } else if reeling {
                 15.

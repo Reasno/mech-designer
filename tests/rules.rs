@@ -246,6 +246,29 @@ fn flight_commits_at_both_ends_and_defense_opens_late() {
     assert!(b.bots[0].guard && !b.bots[0].parry_window());
 }
 #[test]
+fn takeoff_keeps_run_momentum() {
+    let mut b = battle(false);
+    b.drill = true;
+    b.bots[0].x = 0.;
+    b.bots[0].z = 0.;
+    b.bots[0].y = 0.;
+    b.bots[1].x = 0.;
+    b.bots[1].z = 3.;
+    let speed = b.bots[0].d.p(1).n("speed");
+    b.bots[0].vz = speed;
+    b.advance(Some(Cmd { z: 1., jump: true, ..Cmd::default() }));
+    assert_eq!(b.bots[0].act, Action::Takeoff);
+    assert!(b.bots[0].vz > speed * 0.9, "takeoff must not zero run velocity");
+    let start_z = b.bots[0].z;
+    for _ in 0..11 {
+        b.advance(Some(Cmd { z: 1., ..Cmd::default() }));
+    }
+    assert!(
+        b.bots[0].z - start_z > speed * 0.12,
+        "takeoff should carry run momentum through the commitment window"
+    );
+}
+#[test]
 fn strafing_follows_the_lock_on_view() {
     // A camera looking down +Z with +Y up sees -X on its right.
     for (forward, right) in [
