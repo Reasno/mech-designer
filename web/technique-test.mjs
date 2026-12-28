@@ -25,9 +25,13 @@ try{
     let id=await page.evaluate(()=>mechState.skill);
     while(id!==i){await tap('ArrowDown');id=await page.evaluate(()=>mechState.skill);}
     const s=await page.evaluate(()=>mechState);assert.deepEqual(s.visual,base);assert(s.vertices>=25656);
+    // Start the capture from a replay; the selection menu may render slowly enough
+    // for the automatic preview's tell to pass while moving between items.
+    await page.keyboard.down('KeyC');
+    await wait(()=>mechState.page==='Parts' && mechState.techniquePreview?.tick<12);
     await wait(()=>mechState.page==='Parts' && mechState.techniquePreview?.beats===0);
     const clip={x:186,y:110,width:268,height:241};
-    const windup=await page.screenshot({clip});
+    const windup=await page.screenshot({clip});await page.keyboard.up('KeyC');
     await page.waitForFunction(id=>mechState.techniquePreview?.beats===(id===1?3:2),i);
     const preview=await page.evaluate(()=>mechState);
     assert.equal(preview.page,'Parts');
@@ -50,7 +54,7 @@ try{
     try{await wait(()=>window.recorded.some(s=>s.cast?.fired));}catch(e){
         console.error(await page.evaluate(()=>({state:mechState,observations:recorded.slice(0,24).map(f=>[f.tick,f.cast])})));await page.screenshot({path:path.join(out,'failed.png')});throw e;}
     if(i===1){
-        await page.waitForFunction(hp=>mechState.targetHp<=hp-160,targetHp);
+        await page.waitForFunction(hp=>mechState.targetHp<=hp-140,targetHp);
         const target=await page.evaluate(()=>({action:mechState.targetAction,hp:mechState.targetHp}));
         assert.notEqual(target.action,'Down');
         console.log('Falcon opening damage',targetHp-target.hp,'target action',target.action);

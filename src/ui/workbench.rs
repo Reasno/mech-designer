@@ -360,7 +360,7 @@ impl Ui {
                 self.txt(484, y, &format!("{key}  {}", p.txt(action)), 2, PORCELAIN);
                 self.txt(484, y + 22, &format!("冷却 {:.2}s", p.n(cd)), 0, SILVER);
             }
-            let hint = ["定身 1.15 秒","附近友机 +18%","敌速降至 38%","下次命中 +40%","附近友机盾 48","两波共 140"][g.candidate];
+            let hint = ["定身 1.15 秒","附近友机 +25%","敌速降至 38%","下次命中 +40%","附近友机盾 64","两波共 140"][g.candidate];
             self.txt(484, 312, hint, 0, SILVER);
         } else if g.slot == 4 {
             self.centered(320, 80, "大招预览", 0, SILVER);

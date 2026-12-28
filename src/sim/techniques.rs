@@ -273,6 +273,9 @@ impl Battle {
             if c.kind==2 && bot.act==Action::Skill && !c.interrupted {bot.yaw=c.yaw;}
             if c.channel && (!bot.skill_held || !bot.alive() || bot.act!=Action::Skill) {
                 self.casts[n].channel=false;
+                if c.complete() && bot.alive() && bot.act == Action::Skill {
+                    bot.start_skill_recovery();
+                }
             }
             if c.kind==2 && c.beats==0 && !c.interrupted && bot.alive() && bot.act==Action::Skill
                 && c.tracking && age>=c.delay && c.charge_ticks<42 {
@@ -288,7 +291,10 @@ impl Battle {
                     if ticks%12==0 {
                         self.fire_falcon(c, 0.);
                     }
-                } else {self.casts[n].channel=false;}
+                } else {
+                    self.casts[n].channel = false;
+                    bot.start_skill_recovery();
+                }
             }
             if !c.complete() && !c.interrupted {
                 let b = &self.bots[c.owner];
@@ -301,6 +307,9 @@ impl Battle {
                 } else if age >= c.delay + Cast::offsets(c.kind)[c.beats as usize] {
                     self.casts[n].beats += 1;
                     self.release(c, c.beats);
+                    if self.casts[n].complete() && !self.casts[n].channel {
+                        self.bots[c.owner].start_skill_recovery();
+                    }
                 }
             }
             let field=self.casts[n];
@@ -587,6 +596,35 @@ mod tests {
         }
     }
     #[test]
+    fn offensive_technique_damage_and_contact_windows() {
+        for k in 0..4 {
+            for moving in [false, true] {
+                let mut b = placed(k, false);
+                b.bots[1].z = 2.8;
+                let hp = b.bots[1].hp;
+                b.special(0);
+                let impact_tick = b.casts[0].final_age();
+                for tick in 1..=100 {
+                    b.tick = tick;
+                    if moving {
+                        b.bots[1].x += 5. * DT;
+                        b.bots[1].vx = 5.;
+                    }
+                    b.advance_casts();
+                    b.projectiles();
+                }
+                println!("technique {k}, moving {moving}: damage {}, impact tick {impact_tick}", hp - b.bots[1].hp);
+                assert_eq!(b.bots[1].hp < hp, !moving || k < 2);
+            }
+        }
+        let mut wall = placed(0, false);
+        wall.bots[1].z = 4.;
+        let hp = wall.bots[1].hp;
+        wall.special(0);
+        pop(&mut wall);
+        assert_eq!(wall.bots[1].hp, hp, "Sea wall damage does not extend its range");
+    }
+    #[test]
     fn root_sets_up_anchor_against_the_same_sideways_input() {
         let mut damage=[0;2];
         for setup in [false,true] {
@@ -604,6 +642,75 @@ mod tests {
         }
         println!("lateral target: anchor alone {}, with pulse root {}",damage[0],damage[1]);
         assert_eq!(damage[0],0);assert!(damage[1]>100);
+    }
+    #[test]
+    fn punish_windows_help_slow_techniques_without_removing_defense() {
+        let beam = |defense| {
+            let mut b = placed(2, false);
+            b.drill = true;
+            b.bots[0].d.parts[1] = 1;
+            b.bots[0].y = 0.08;
+            b.bots[0].vy = -8.6;
+            b.advance(Some(Cmd::default()));
+            assert_eq!(b.bots[0].act, Action::Land);
+            b.special(1);
+            let hp = b.bots[0].hp;
+            let mut stepped = false;
+            let impact = b.casts[0].final_age();
+            for t in 0..impact {
+                let step = defense && !stepped && b.bots[0].recovery_can_cancel();
+                b.advance(Some(Cmd { x: 1., step, ..Cmd::default() }));
+                if step { stepped = b.bots[0].act == Action::Step; }
+                if t + 1 < impact { assert_eq!(b.bots[0].hp, hp); }
+            }
+            assert_eq!(stepped, defense);
+            hp - b.bots[0].hp
+        };
+        let anchor = |recovery: bool| {
+            let mut b = placed(3, false);
+            b.drill = true;
+            b.bots[0].d.parts[4] = 5;
+            b.bots[0].d.parts[1] = 0;
+            b.advance(Some(Cmd { skill: true, ..Cmd::default() }));
+            for _ in 0..20 { b.advance(Some(Cmd::default())); }
+            b.special(1);
+            let hp = b.bots[0].hp;
+            for _ in 0..b.casts[1].final_age() {
+                if !recovery && b.bots[0].act == Action::SkillRecover {
+                    b.bots[0].hold = b.bots[0].hold.min(9. * DT);
+                }
+                b.advance(Some(Cmd { x: 1., ..Cmd::default() }));
+            }
+            hp - b.bots[0].hp
+        };
+        let (walking, step) = (beam(false), beam(true));
+        let (short, committed) = (anchor(false), anchor(true));
+        println!("Beam at hard landing: walk {walking}, late L2 {step}; anchor at R2: 9-frame tail {short}, full recovery {committed}");
+        assert!(walking > 100 && step == 0);
+        assert!(committed > 100 && short == 0);
+    }
+    #[test]
+    fn falcon_starts_recovery_only_when_the_channel_ends() {
+        let mut b = placed(1, false);
+        b.drill = true;
+        let ready = Cmd { skill_held: true, ..Default::default() };
+        b.advance(Some(Cmd { skill: true, ..ready }));
+        for _ in 0..36 { b.advance(Some(Cmd { guard: true, step: true, ..ready })); }
+        assert!(b.casts[0].complete() && b.casts[0].channel);
+        assert_eq!(b.bots[0].act, Action::Skill);
+        assert!(!b.bots[0].guard);
+        let guard = Cmd { guard: true, ..Default::default() };
+        b.advance(Some(guard));
+        assert_eq!(b.bots[0].act, Action::SkillRecover);
+        assert!(!b.casts[0].channel && !b.bots[0].recovery_can_cancel());
+        for _ in 0..40 {
+            if b.bots[0].recovery_can_cancel() { break; }
+            b.advance(Some(Cmd { shoot: true, dash: true, ..Default::default() }));
+            assert_eq!(b.bots[0].act, Action::SkillRecover);
+        }
+        assert!(b.bots[0].recovery_can_cancel());
+        b.advance(Some(guard));
+        assert!(b.bots[0].guard && !b.bots[0].parry_window());
     }
     #[test]
     fn charge_and_channel_trade_time_and_fuel_for_output() {
@@ -711,7 +818,8 @@ mod tests {
                 0 | 2 | 3 => assert!(b.bots[2].hp < hp),
                 1 => {
                     assert_eq!(b.shots.len(), 3);
-                    assert!(b.shots.iter().all(|s| s.kind == 6 && s.damage == 80.));
+                    let per_drone = b.bots[0].d.p(4).n("power") / 3.;
+                    assert!(b.shots.iter().all(|s| s.kind == 6 && s.damage == per_drone));
                     assert_eq!(b.bots[0].aim_gen, 1);
                 }
                 4 => {

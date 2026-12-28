@@ -155,6 +155,10 @@ impl Ui {
                     self.centered(x + 122, 65, &bot.d.name, 0, if bot.team == 0 { JADE } else { PEACH });
                 }
             }
+            if let Some(label) = b.bots[me.target].recovery_label() {
+                self.rect(475, 91, 144, 22, DEEP);
+                self.centered(547, 92, label, 0, PEACH);
+            }
         }
         let hp = me.hp.max(0) as f32 / me.max as f32;
         self.txt(15, 375, "耐久", 0, INK);
@@ -209,6 +213,8 @@ impl Ui {
         };
         let status = if me.recovery.is_some() {
             "击飞保护".to_string()
+        } else if let Some(label) = me.recovery_label() {
+            label.to_string()
         } else if me.shield>0. {
             format!("护盾 {:.1}s",me.shield_t)
         } else if me.breach>0. {
@@ -243,8 +249,6 @@ impl Ui {
             "堆芯超频中".to_string()
         } else if me.meter >= 100. {
             format!("SELECT  {}觉醒就绪", me.d.burst_kind().name())
-        } else if me.act == Action::Land {
-            "落地硬直".to_string()
         } else if spectator {
             "L1 / R1 切换机体".to_string()
         } else if b.last_standing {

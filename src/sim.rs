@@ -31,6 +31,8 @@ const OPPONENT_TEAM_GAP_TICKS: u32 = 36;
 const GUARD_RECHARGE_DELAY: f32 = 0.32;
 const GUARD_BREAK_TIME: f32 = 0.42;
 const STEP_TIME: f32 = 0.16;
+pub const TAKEOFF_TIME: f32 = 0.18;
+const DEFENSE_TAIL: f32 = 0.40;
 const COUNTER_WINDOW: f32 = 0.85;
 const COUNTER_DAMAGE: f32 = 1.30;
 /// Tapping guard just before impact opens a short parry window. Holding guard
@@ -110,14 +112,20 @@ pub enum Action {
     Sub,
     Melee,
     Skill,
+    SkillRecover,
     Step,
     Dash,
+    Takeoff,
     Land,
     Stagger,
     GuardBreak,
     Down,
 }
 impl Action {
+    fn committed(self) -> bool {
+        matches!(self, Self::Takeoff | Self::Land | Self::Sub | Self::Skill | Self::SkillRecover)
+    }
+
     fn opponent_pause(self, duo: bool) -> Option<u32> {
         let ticks = match self {
             Self::Main => 70,
@@ -170,6 +178,9 @@ pub struct Bot {
     pub cd: [f32; 4],
     pub act: Action,
     pub hold: f32,
+    land_span: f32,
+    landing_overlap: f32,
+    takeoff_dash: bool,
     pub dead: f32,
     pub respawn_hp: i32,
     pub protect: f32,
@@ -225,19 +236,7 @@ impl Bot {
         self.alive()
             && !self.guard
             && self.cd[3] <= 0.
-            && !matches!(
-                self.act,
-                Action::Down
-                    | Action::Stagger
-                    | Action::GuardBreak
-                    | Action::Land
-                    | Action::Dash
-                    | Action::Step
-                    | Action::Melee
-                    | Action::ShieldBash
-                    | Action::Skill
-            )
-            && (self.act == Action::Idle || self.act == Action::Sub || self.burst > 0.)
+            && (self.act == Action::Idle || (self.act == Action::Main && self.burst > 0.))
     }
     fn new(d: Design, t: usize, x: f32, z: f32, target: usize) -> Self {
         let max = d.p(0).n("hp") as i32;
@@ -261,6 +260,9 @@ impl Bot {
             cd: [0.; 4],
             act: Action::Idle,
             hold: 0.,
+            land_span: 0.,
+            landing_overlap: 0.,
+            takeoff_dash: false,
             dead: 0.,
             respawn_hp: max,
             protect: 0.,
@@ -324,9 +326,73 @@ impl Bot {
     pub fn shot_recovery(&self, alt: bool) -> f32 {
         match (self.burst_kind(), alt) {
             (BurstKind::Shooting, false) => 0.11,
-            (BurstKind::Shooting, true) => 0.17,
+            (BurstKind::Shooting, true) => 0.42,
             (_, false) => 0.14,
-            (_, true) => 0.23,
+            (_, true) => 0.52,
+        }
+    }
+    fn shot_delay(&self, alt: bool, round: usize) -> f32 {
+        match (self.d.parts[3], alt) {
+            (0, true) => 0.32,
+            (3, _) => self.d.p(3).n("windup") + round as f32 * 0.065,
+            (1, false) => round as f32 * 0.065,
+            (1, true) => round as f32 * 0.12,
+            (5, true) => round as f32 * 0.26,
+            _ => 0.,
+        }
+    }
+    pub fn sub_windup(&self) -> f32 {
+        let last = match self.d.parts[3] { 1 | 5 => 1, 3 => 2, _ => 0 };
+        self.shot_delay(true, last)
+    }
+    pub fn skill_recovery(&self) -> f32 {
+        [0.66, 0.56, 0.72, 0.82, 0.54, 0.58][self.d.parts[4] as usize]
+    }
+    fn start_skill_recovery(&mut self) {
+        self.act = Action::SkillRecover;
+        self.hold = self.skill_recovery();
+    }
+    pub fn landing_duration(&self) -> f32 {
+        self.land_span
+    }
+    fn touch_down(&mut self) {
+        self.land_span = self.d.p(1).n("landing") + 0.14
+            + ((-self.vy - 2.) * 0.04).clamp(0., 0.24)
+            + if self.hot { 0.38 } else { 0. };
+        self.vx = 0.;
+        self.vz = 0.;
+        self.takeoff_dash = false;
+        if matches!(self.act, Action::Sub | Action::Skill | Action::SkillRecover) {
+            self.landing_overlap = self.land_span;
+        } else {
+            self.act = Action::Land;
+            self.hold = self.land_span;
+        }
+    }
+    fn take_off(&mut self) {
+        self.act = Action::Takeoff;
+        self.hold = TAKEOFF_TIME;
+        self.vx = 0.;
+        self.vz = 0.;
+    }
+    pub fn recovery_can_cancel(&self) -> bool {
+        let span = match self.act {
+            Action::Takeoff => TAKEOFF_TIME,
+            Action::Land => self.land_span,
+            Action::Sub => self.shot_recovery(true),
+            Action::SkillRecover => self.skill_recovery(),
+            _ => return false,
+        };
+        !self.hot && self.hold <= span * DEFENSE_TAIL
+            && self.landing_overlap <= self.land_span * DEFENSE_TAIL
+    }
+    pub fn recovery_label(&self) -> Option<&'static str> {
+        match self.act {
+            Action::Takeoff => Some("起飞硬直"),
+            Action::Land => Some("落地硬直"),
+            Action::Sub if self.hold <= self.shot_recovery(true) => Some("副武装后摇"),
+            Action::SkillRecover => Some("大招后摇"),
+            _ => None,
         }
     }
     fn style(&self) -> CombatStyle {
@@ -382,19 +448,21 @@ impl Bot {
             )
     }
     fn recover_action(&mut self) {
-        // 觉醒加快射击与位移的后隙；近战连段和大招蓄力由各自节拍计时，不在此加速。
+        // Speed up recovery without advancing a scheduled shot or cast beat.
         let rate = if self.burst > 0.
             && matches!(
                 self.act,
-                Action::Main | Action::Sub | Action::Step | Action::Dash | Action::Land
-            ) {
+                Action::Main | Action::Sub | Action::SkillRecover | Action::Step | Action::Dash | Action::Land | Action::Takeoff
+            ) && (self.act != Action::Sub || self.hold <= self.shot_recovery(true)) {
             BURST_RECOVERY_RATE
         } else {
             1.
         };
+        self.landing_overlap = (self.landing_overlap - DT * if self.burst > 0. { BURST_RECOVERY_RATE } else { 1. }).max(0.);
         self.hold = (self.hold - DT * rate).max(0.);
         if self.hold == 0. {
-            self.act = Action::Idle;
+            self.act = if self.landing_overlap > 0. { Action::Land } else { Action::Idle };
+            self.hold = std::mem::take(&mut self.landing_overlap);
             self.reaction = None;
         }
     }
@@ -406,6 +474,8 @@ impl Bot {
         self.reaction = Some(hit);
         if translate {
             self.act = Action::Stagger;
+            self.landing_overlap = 0.;
+            self.takeoff_dash = false;
             self.guard = false;
             self.counter = 0.;
             self.confirmed = false;
@@ -992,11 +1062,11 @@ impl Battle {
             z,
             shoot: sight && d < b.d.p(3).n("range") && (b.d.parts[3] != 5 || d > 4.7),
             sub: setup || (b.d.parts[3]==4 && threat && b.shield<=0.) ||
-                (b.d.parts[3]==1 && b.rally<=0. && self.bots.iter().any(|a|a.team==b.team && a.act==Action::Skill && dist(a,b)<5.)) ||
+                (b.d.parts[3]==1 && b.rally<=0. && self.bots.iter().any(|a|a.team==b.team && a.act==Action::Skill && dist(a,b)<7.)) ||
                 (sight && d < 14. && clock % 70 < 14),
             melee: answer_close || d < melee_range,
             skill: !setup && match b.d.parts[4] {
-                0 => sight && (d < 3.4 || threat),
+                0 => sight && (d < 4.2 || threat),
                 1 => sight && d < 12.,
                 2 => sight && d < 14.5,
                 3 => sight && d < 11.5 && (t.vx.hypot(t.vz) < 3. || clock % 90 < 18),
@@ -1161,7 +1231,14 @@ impl Battle {
                 b.guard_needs_release = false;
             }
             let was_stepping = b.act == Action::Step;
+            let was_taking_off = b.act == Action::Takeoff;
+            if was_taking_off {
+                b.takeoff_dash |= c.dash;
+            }
             b.recover_action();
+            if was_taking_off && b.act == Action::Idle {
+                c.dash |= std::mem::take(&mut b.takeoff_dash);
+            }
             let mut reeling = matches!(b.act, Action::Stagger | Action::GuardBreak | Action::Down);
             if c.burst && b.meter >= 100. && b.protect == 0. && !reeling && b.act!=Action::ShieldBash {
                 b.meter = 0.;
@@ -1169,19 +1246,23 @@ impl Battle {
                 b.burst_origin = [b.x, b.y, b.z];
                 b.fuel = (b.fuel + b.d.p(2).n("tank") * 0.5).min(b.d.p(2).n("tank"));
                 b.hot = false;
-                b.hold = 0.;
-                b.act = Action::Idle
+                if !b.act.committed() {
+                    b.hold = 0.;
+                    b.act = Action::Idle;
+                }
             }
             let h = arena::floor(self.map, b.x, b.z, b.y);
-            let grounded = b.y <= h + 0.025 && b.vy <= 0.;
+            let grounded = b.y <= h + 0.0001 && b.vy <= 0.;
             let side=(b.x-pt[0])*foe_yaw.cos()-(b.z-pt[2])*foe_yaw.sin();
             let flank_sight=b.d.parts[0]<=1 && (pt[0]-b.x).hypot(pt[2]-b.z)<12.
                 && arena::clear(self.map,b.pos(),pt);
             b.profile_tick(c,grounded,side/(b.x-pt[0]).hypot(b.z-pt[2]).max(0.01),flank_sight);
             if b.d.parts[1]==3 && c.jump && b.equipment.rebound>0. && !b.equipment.rebounded && b.act==Action::Land {
-                b.act=Action::Idle;b.hold=0.;b.vy=7.6;b.equipment.rebounded=true;
+                b.take_off();
+                b.vy=7.6;
+                b.equipment.rebounded=true;
             }
-            let mut hard = reeling || matches!(b.act, Action::Land | Action::ShieldBash);
+            let mut hard = reeling || b.act == Action::ShieldBash;
             if hard {
                 c = Cmd::default()
             }
@@ -1196,9 +1277,12 @@ impl Battle {
             let mut mx = (c.z * fx - c.x * fz) / mov;
             let mut mz = (c.z * fz + c.x * fx) / mov;
             let free = b.act == Action::Idle
-                || (b.burst > 0. && !matches!(b.act, Action::Skill | Action::Melee | Action::ShieldBash));
+                || (b.burst > 0. && !b.act.committed()
+                    && !matches!(b.act, Action::Melee | Action::ShieldBash));
+            let defense_cancel = b.recovery_can_cancel();
             let cancel = free
-                || matches!(b.act, Action::Main | Action::Sub)
+                || b.act == Action::Main
+                || (defense_cancel && c.step)
                 || (b.act == Action::Melee && b.confirmed && c.step);
             let mobility = b.burst > 0. && b.burst_kind() == BurstKind::Mobility;
             let fuel_scale = if mobility {
@@ -1240,6 +1324,8 @@ impl Battle {
                 let (ax, az) = norm(mx, mz);
                 b.dx = ax;
                 b.dz = az;
+                b.landing_overlap = 0.;
+                b.takeoff_dash = false;
                 b.act = if c.step { Action::Step } else { Action::Dash };
                 b.hold = if c.step { STEP_TIME } else { 0.35 };
                 b.start_boost(c.step);
@@ -1249,11 +1335,19 @@ impl Battle {
                     b.aim_gen = b.aim_gen.wrapping_add(1)
                 }
             }
+            let guard_cancel = b.act.committed() && defense_cancel && c.guard
+                && !b.guard_needs_release && !b.hot && b.fuel > style.guard_drain * DT;
+            if guard_cancel {
+                b.act = Action::Idle;
+                b.hold = 0.;
+                b.landing_overlap = 0.;
+                b.takeoff_dash = false;
+            }
             b.guard = c.guard && !b.guard_needs_release && !b.hot && b.act == Action::Idle;
             let guard_edge = b.guard && !b.equipment.guard_engaged;
             b.equipment.guard_engaged = b.guard;
             if guard_edge {
-                b.equipment.parry = PARRY_WINDOW;
+                b.equipment.parry = if guard_cancel { 0. } else { PARRY_WINDOW };
             }
             if b.guard {
                 b.guard_recharge = GUARD_RECHARGE_DELAY;
@@ -1265,10 +1359,19 @@ impl Battle {
                 }
             }
             b.sustain_boost(c,mx,mz);
-            if c.jump && grounded && b.root <= 0. && !hard && !b.hot && !b.guard && !b.equipment.rebounded && !c.dash {
+            let lift = !hard && !b.hot && !b.guard && b.root <= 0.;
+            if c.jump && grounded && lift && matches!(b.act, Action::Idle | Action::Main)
+                && !b.equipment.rebounded && !c.dash
+            {
+                b.take_off();
                 b.vy = 5.8;
             }
-            if c.rise && b.root <= 0. && !(b.act==Action::Dash && b.d.parts[2]==5) && b.y < 4.8 && !b.hot && !hard && !b.guard && b.fuel > 0. {
+            if c.rise && lift && (!b.act.committed() || b.act == Action::Takeoff)
+                && !(b.act==Action::Dash && b.d.parts[2]==5) && b.y < 4.8 && b.fuel > 0.
+            {
+                if grounded && b.vy <= 0. && matches!(b.act, Action::Idle | Action::Main) {
+                    b.take_off();
+                }
                 b.vy = (b.vy + 20. * DT).min(4.1);
                 b.fuel -= b.d.p(2).n("rise_cost") * DT * fuel_scale
             }
@@ -1294,13 +1397,13 @@ impl Battle {
                     (0., 0.)
                 }
             } else {
-                let speed = if hard || b.act == Action::Skill {
+                let speed = if hard || b.act.committed() {
                     0.
                 } else {
                     b.d.p(1).n("speed")
                         * if b.guard {
                             style.guard_move
-                        } else if matches!(b.act, Action::Main | Action::Sub) {
+                        } else if b.act == Action::Main {
                             style.shoot_move
                         } else {
                             1.
@@ -1310,7 +1413,7 @@ impl Battle {
                 };
                 (mx * speed, mz * speed)
             };
-            let aa = if matches!(b.act, Action::Dash | Action::Step | Action::Melee | Action::ShieldBash) {
+            let aa = if b.act.committed() || matches!(b.act, Action::Dash | Action::Step | Action::Melee | Action::ShieldBash) {
                 1000.
             } else if reeling {
                 15.
@@ -1322,8 +1425,8 @@ impl Battle {
             b.vz += (wz - b.vz).clamp(-aa * DT, aa * DT);
             (b.x, b.z) = arena::move_axis(self.map, b.x, b.y, b.z, b.vx * DT, b.vz * DT);
             b.vy -= 13. * DT;
-            if !hard && !c.rise && b.equipment.glide>0. && !b.hot {b.vy=0.;}
-            if b.d.parts[1]==5 && !hard && !b.hot && !c.guard && !grounded {b.vy=b.vy.max(-1.8);}
+            if !hard && !b.act.committed() && !c.rise && b.equipment.glide>0. && !b.hot {b.vy=0.;}
+            if b.d.parts[1]==5 && !hard && !b.hot && !b.guard && !grounded {b.vy=b.vy.max(-1.8);}
             if b.equipment.glide>0. && !hard && !c.rise {
                 b.vx*=0.62;b.vz*=0.62;
             }
@@ -1340,8 +1443,7 @@ impl Battle {
                         if b.equipment.rebounded {b.equipment.rebounded=false;b.equipment.rebound=0.;}
                         else {b.equipment.rebound=0.18;}
                     }
-                    b.act = Action::Land;
-                    b.hold = b.d.p(1).n("landing") + if b.hot { 0.38 } else { 0. }
+                    b.touch_down();
                 }
                 b.y = floor;
                 b.vy = 0.;
@@ -1366,14 +1468,12 @@ impl Battle {
             // The two conversions spend the same counter. Held melee cannot
             // automatically cash a new block before the player sees it.
             let manual = i == 0 && player.is_some() && !self.spectate;
-            let shield_answer = b.guard && b.shield_counter_ready() && c.melee
+            let shield_answer = b.guard && !guard_cancel && b.shield_counter_ready() && c.melee
                 && (!manual || melee_pressed);
             if hard
+                || b.act.committed()
                 || (b.guard && !shield_answer)
-                || matches!(
-                    b.act,
-                    Action::Step | Action::Dash | Action::Down | Action::Land
-                )
+                || matches!(b.act, Action::Step | Action::Dash | Action::Down)
             {
                 continue;
             }
@@ -1578,6 +1678,9 @@ impl Battle {
         b.windup = None;
         b.melee_buffered = false;
         b.hold = 0.;
+        b.land_span = 0.;
+        b.landing_overlap = 0.;
+        b.takeoff_dash = false;
         b.act = Action::Idle;
         b.cd = [0.; 4];
         b.opponent_aim = None;
@@ -1628,7 +1731,11 @@ impl Battle {
         }
         b.equipment.last_gun=Some(alt);
         b.act = if alt { Action::Sub } else { Action::Main };
-        b.hold = b.shot_recovery(alt);
+        b.hold = b.shot_recovery(alt) + if alt { b.sub_windup() } else { 0. };
+        if alt {
+            b.vx = 0.;
+            b.vz = 0.;
+        }
         b.protect = 0.;
         let count = match (k, alt) {
             (1, true) => 2,
@@ -1655,9 +1762,9 @@ impl Battle {
         // Spread guns and volley pods keep their identity as damage patterns.
         let (slow_factor, slow_time) = match (k, alt) {
             (2, true) => (0.38, 1.8),
-            (2, false) => (0.60, 1.0),
-            (3, false) => (0.50, 1.3),
-            (4, false) => (0.60, 1.1),
+            (2, false) => (0.75, 0.45),
+            (3, false) => (0.70, 0.60),
+            (4, false) => (0.75, 0.50),
             _ => (1., 0.),
         };
         for n in 0..count {
@@ -1671,15 +1778,7 @@ impl Battle {
             } else {
                 0.
             };
-            let delay = match (k, alt) {
-                (0, true) => 0.32,
-                (3, false) => a.n("windup"),
-                (3, true) => a.n("windup") + n as f32 * 0.065,
-                (1, false) => n as f32 * 0.065,
-                (1, true) => n as f32 * 0.12,
-                (5, true) => n as f32 * 0.26,
-                _ => 0.,
-            };
+            let delay = b.shot_delay(alt, n);
             self.shots.push(Shot {
                 path: FlightPath::new(emitter(b, k)),
                 action_id: self.tick * 4 + i as u32,
@@ -1712,11 +1811,11 @@ impl Battle {
             for ally in &mut self.bots {
                 if !ally.alive() || ally.team!=team || ally.recovery.is_some() {continue;}
                 let q=ally.pos();
-                if (q[0]-p[0]).hypot(q[2]-p[2]).hypot(q[1]-p[1])>5. || !arena::clear(self.map,p,q) {continue;}
+                if (q[0]-p[0]).hypot(q[2]-p[2]).hypot(q[1]-p[1])>7. || !arena::clear(self.map,p,q) {continue;}
                 if k==1 {
                     ally.rally=2.5;
                 } else if ally.shield<=0. {
-                    ally.shield=48.; ally.shield_t=2.5; ally.shielding=Some(i);
+                    ally.shield=64.; ally.shield_t=2.5; ally.shielding=Some(i);
                 }
             }
         }
@@ -1930,7 +2029,7 @@ impl Battle {
         if self.bots[i].burst > 0. {
             d *= BURST_DAMAGE;
         }
-        d *= self.field_bonus(i).max(if self.bots[i].rally>0. {1.18} else {1.});
+        d *= self.field_bonus(i).max(if self.bots[i].rally>0. {1.25} else {1.});
         let can_exploit = self.bots[j].breach>0. && self.bots[j].breach_source
             .is_some_and(|(team, shot)|team==self.bots[i].team && shot!=id);
         let victim_burst = self.bots[j].burst > 0.;
@@ -2277,11 +2376,11 @@ mod contact_tests {
             let hp=b.bots[2].hp;
             if arm==1 {
                 b.hit(1,2,100.,100);
-                assert_eq!(hp-b.bots[2].hp,116);
+                assert_eq!(hp-b.bots[2].hp,123);
             } else {
                 let hp=b.bots[1].hp;
                 assert!(!b.hit(2,1,40.,100));
-                assert_eq!((b.bots[1].hp,b.bots[1].shield),(hp,8.));
+                assert_eq!((b.bots[1].hp,b.bots[1].shield),(hp,24.));
                 b.bots[1].shield=150.; b.bots[1].shield_t=4.;
                 b.fire(0,true);
                 assert_eq!((b.bots[1].shield,b.bots[1].shield_t),(150.,4.));
@@ -2846,3 +2945,4 @@ mod contact_tests {
         assert_eq!(b.outcome, None);
     }
 }
+

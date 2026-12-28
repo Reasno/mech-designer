@@ -519,6 +519,7 @@ impl App {
                     })
                     .into();
                 state["action"] = format!("{:?}", me.act).into();
+                state["recoveryCancel"] = me.recovery_can_cancel().into();
                 state["fuel"] = me.fuel.into();
                 state["subReady"] = (me.cd[1]<=0.).into();
                 state["rally"] = me.rally.into();

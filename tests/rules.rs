@@ -30,7 +30,7 @@ fn catalog_is_bijective_and_assets_compose() {
         hi = hi.max(d.cost());
         assert!(d.p(0).n("hp") > 0. && d.p(2).n("tank") > 0. && d.p(3).n("cooldown") > 0.)
     }
-    assert_eq!((lo, hi), (1500, 3000));
+    assert_eq!((lo, hi), (1505, 3500));
     // Worst-case five-slot assembly budget: near-detail mix tops out at
     // 10,608 triangles (design target is ~8,000 per reference mech); LODs
     // keep the documented 1,500 / 700 mixed-build budgets.
@@ -99,17 +99,18 @@ fn cost_and_proportional_respawn() {
     assert_eq!(restore(600, 750, 2250), 200);
     assert_eq!(restore(470, 1, 1850), 1);
     let mut b = battle(false);
-    b.bank[0] = 2200;
+    let cost = b.bots[0].d.cost();
+    b.bank[0] = cost + 350;
     b.bots[0].hp = 0;
     b.settle();
     assert_eq!(b.bank[0], 350);
-    assert_eq!(b.bots[0].spent, 1850);
+    assert_eq!(b.bots[0].spent, cost);
     b.settle();
     assert_eq!(b.bank[0], 350);
     for _ in 0..125 {
         b.advance(Some(Cmd::default()))
     }
-    assert_eq!(b.bots[0].hp, restore(470, 350, 1850));
+    assert_eq!(b.bots[0].hp, restore(470, 350, cost));
     assert!(b.bots[0].protect > 0.);
     b.bots[0].hp = 0;
     b.settle();
@@ -161,6 +162,7 @@ fn geometry_matches_cover_and_ramp() {
 #[test]
 fn lock_cancel_step_overheat_and_awakening() {
     let mut b = battle(true);
+    b.drill = true;
     b.tick = 1;
     let empty = Cmd::default();
     b.advance(Some(Cmd {
@@ -173,12 +175,21 @@ fn lock_cancel_step_overheat_and_awakening() {
     b.advance(Some(Cmd { sub: true, ..empty }));
     assert_eq!(b.bots[0].act, Action::Sub);
     let fuel = b.bots[0].fuel;
-    b.advance(Some(Cmd {
+    let step = Cmd {
         x: 1.,
         step: true,
         shoot: true,
         ..empty
-    }));
+    };
+    b.advance(Some(step));
+    assert_eq!(b.bots[0].act, Action::Sub);
+    assert_eq!(b.bots[0].fuel, fuel);
+    for _ in 0..60 {
+        if b.bots[0].recovery_can_cancel() { break; }
+        b.advance(Some(empty));
+    }
+    assert!(b.bots[0].recovery_can_cancel());
+    b.advance(Some(step));
     assert_eq!(b.bots[0].act, Action::Step);
     assert!(b.bots[0].fuel < fuel);
     b.bots[0].meter = 100.;
@@ -194,7 +205,45 @@ fn lock_cancel_step_overheat_and_awakening() {
     b.bots[0].fuel = 0.;
     b.advance(Some(empty));
     assert_eq!(b.bots[0].act, Action::Land);
-    assert!(b.bots[0].hold > 0.5)
+    assert!(b.bots[0].hold > 0.5);
+    assert!(!b.bots[0].recovery_can_cancel());
+}
+#[test]
+fn flight_commits_at_both_ends_and_defense_opens_late() {
+    let mut b = battle(false);
+    b.drill = true;
+    b.bots[0].d.parts[1] = 2;
+    let empty = Cmd::default();
+    let guard = Cmd { guard: true, ..empty };
+    b.advance(Some(Cmd { jump: true, ..empty }));
+    assert_eq!(b.bots[0].act, Action::Takeoff);
+    assert!(b.bots[0].y > 0.);
+    b.advance(Some(Cmd { dash: true, jump: true, guard: true, skill: true, ..empty }));
+    assert_eq!(b.bots[0].act, Action::Takeoff);
+    assert!(!b.bots[0].guard && b.casts.is_empty());
+    for _ in 0..15 {
+        b.advance(Some(empty));
+        if b.bots[0].act != Action::Takeoff { break; }
+    }
+    assert_eq!(b.bots[0].act, Action::Dash, "second B is buffered until liftoff ends");
+
+    for _ in 0..75 {
+        b.advance(Some(empty));
+        if b.bots[0].act == Action::Land { break; }
+    }
+    assert_eq!(b.bots[0].act, Action::Land);
+    let xz = [b.bots[0].x, b.bots[0].z];
+    let busy = Cmd { x: 1., jump: true, shoot: true, sub: true, skill: true, guard: true, ..empty };
+    b.advance(Some(busy));
+    assert_eq!([b.bots[0].x, b.bots[0].z], xz);
+    assert!(!b.bots[0].guard && b.shots.is_empty() && b.casts.is_empty());
+    for _ in 0..60 {
+        if b.bots[0].recovery_can_cancel() { break; }
+        b.advance(Some(empty));
+    }
+    assert_eq!(b.bots[0].act, Action::Land);
+    b.advance(Some(guard));
+    assert!(b.bots[0].guard && !b.bots[0].parry_window());
 }
 #[test]
 fn strafing_follows_the_lock_on_view() {

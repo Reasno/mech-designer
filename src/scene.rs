@@ -95,12 +95,13 @@ fn battle_pose(u: &mech_designer::sim::Bot, i: usize, casts: &[mech_designer::si
                 / mech_designer::sim::MELEE[u.melee_step as usize].end as f32,
         ),
         Action::Step | Action::Dash => ("dash", 1. - u.hold / 0.35),
+        Action::Takeoff => ("jump", 0.35 * (1. - u.hold / mech_designer::sim::TAKEOFF_TIME)),
         Action::Land => (
             "land",
-            1. - u.hold / (u.d.p(1).n("landing") + if u.hot { 0.38 } else { 0. }),
+            1. - u.hold / u.landing_duration().max(DT),
         ),
         Action::Main | Action::Sub => {
-            ("fire", 1. - u.hold / u.shot_recovery(u.act == Action::Sub))
+            ("fire", (1. - u.hold / u.shot_recovery(u.act == Action::Sub)).max(0.))
         }
         Action::Skill => ("idle", 0.),
         _ if u.protect > 0. => ("return", 1. - u.protect),
@@ -113,13 +114,18 @@ fn battle_pose(u: &mech_designer::sim::Bot, i: usize, casts: &[mech_designer::si
     if u.act == Action::ShieldBash {
         pose=crate::pose::shield_press(u.d.parts[1] as usize,u.shield_age(tick) as f32+alpha);
     }
+    let last_cast = || casts.iter().rev().find(|c| c.owner == i && !c.interrupted);
     if u.act == Action::Skill {
-        if let Some(cast) = casts
-            .iter()
-            .rev()
-            .find(|c| c.owner == i && !c.interrupted)
-        {
+        if let Some(cast) = last_cast() {
             pose = crate::pose::technique(cast, tick, alpha);
+        }
+    } else if u.act == Action::SkillRecover {
+        if let Some(cast) = last_cast().filter(|c| c.age(tick) < c.final_age() + 8) {
+            pose = crate::pose::technique(cast, tick, alpha);
+        } else {
+            let fraction = (u.hold / u.skill_recovery()).clamp(0., 1.);
+            pose = crate::pose::recoil(u.d.parts[1] as usize,
+                [0.10, -0.024, 0.12, 0.12, 0.].map(|v| v * fraction));
         }
     }
     if let Some(hit) = u.reaction {

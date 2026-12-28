@@ -82,6 +82,8 @@ impl Battle {
         }
         b.recovery = Some(Recovery::Launched);
         b.act = Action::Down;
+        b.landing_overlap = 0.;
+        b.takeoff_dash = false;
         b.hold = 0.58;
         b.vy = 3.8;
         (b.dx, b.dz) = away;

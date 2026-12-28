@@ -25,27 +25,38 @@ try{
  };
  for(let k=0;k<6;k++){
     if(k%2===0)await setup([0,1,2][k/2]);
-    for(let j=0;j<6 && await page.evaluate(()=>mechState.visual[3])!==k;j++)await tap('ArrowDown');
+    const selected=()=>page.evaluate(()=>mechState.visual[3]);
+    for(let j=0;j<6 && await selected()!==k;j++){
+        const before=await selected();
+        await page.keyboard.down('ArrowDown');
+        try{
+            await page.waitForFunction(id=>mechState.page==='Parts'&&mechState.visual[3]!==id,before,{timeout:4000});
+        }finally{await page.keyboard.up('ArrowDown');}
+        const frame=await page.evaluate(()=>mechState.frame);
+        await page.waitForFunction(t=>mechState.frame>=t+4,frame);
+    }
+    assert.equal(await selected(),k);
     await tap('KeyU');await at('Fight');assert.equal(await page.evaluate(()=>mechState.weapon),k);
     await begin();await ticks(4);
     await tap('Space');await ticks(27);
     await tap('KeyE');await ticks(58);
+    const effects=await page.evaluate(()=>({rally:mechState.rally,breach:mechState.targetBreach,shield:mechState.shield}));
+    if(k===1)assert(effects.rally>0,'R1 rally on caster');
+    if(k===3)assert(effects.breach>0,'R1 paints the target');
+    if(k===4)assert.equal(effects.shield,64,'R1 overshield');
     const frames=await done('arm-'+k);let releases=frames.flatMap(s=>s.releases);
-    if(k===1)assert((await page.evaluate(()=>mechState.rally))>0,'R1 rally on caster');
-    if(k===3)assert((await page.evaluate(()=>mechState.targetBreach))>0,'R1 paints the target');
-    if(k===4)assert.equal(await page.evaluate(()=>mechState.shield),48,'R1 overshield');
     assert(releases.some(([id,alt])=>id===k&&!alt),'main '+k);assert(releases.some(([id,alt])=>id===k&&alt),'alt '+k);
     assert(frames.some(s=>s.contacts.some(([kind,born])=>kind==='Hit'&&s.tick-born<=3)&&s.targetAction==='Stagger'),'shot staggers target '+k);
     assert.equal(frames.at(-1).targetAction,'Idle','target recovers after the volley '+k);
     console.log('weapon',k,'frames',frames.length,'hp',frames[0].hp,'->',frames.at(-1).hp);
     if(k===5) {
         await page.keyboard.down('KeyZ');
-        await page.waitForFunction(()=>mechState.action==='Step',null,{timeout:3000});
-        const started=await page.evaluate(()=>mechState.fuel);
-        await ticks(22);
-        const sustained=await page.evaluate(()=>mechState);
+        const started=await (await page.waitForFunction(()=>mechState.action==='Step'
+            && {tick:mechState.tick,fuel:mechState.fuel},null,{timeout:3000})).jsonValue();
+        const sustained=await (await page.waitForFunction(t=>mechState.tick>=t
+            && {action:mechState.action,fuel:mechState.fuel},started.tick+22,{timeout:3000})).jsonValue();
         assert.equal(sustained.action,'Step','held L2 extends the short step');
-        assert(sustained.fuel<started,'holding L2 continues using fuel');
+        assert(sustained.fuel<started.fuel,'holding L2 continues using fuel');
         await page.keyboard.up('KeyZ');
         await page.waitForFunction(()=>mechState.action!=='Step',null,{timeout:3000});
     }
