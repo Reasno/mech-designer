@@ -207,7 +207,15 @@ impl Ui {
         } else {
             String::new()
         };
-        let status = if me.act == Action::GuardBreak && me.alive() {
+        let status = if me.recovery.is_some() {
+            "击飞保护".to_string()
+        } else if me.shield>0. {
+            format!("护盾 {:.1}s",me.shield_t)
+        } else if me.breach>0. {
+            format!("破甲 {:.1}s",me.breach)
+        } else if me.rally>0. {
+            format!("增伤 {:.1}s",me.rally)
+        } else if me.act == Action::GuardBreak && me.alive() {
             "防御崩溃".to_string()
         } else if me.shield_counter_ready() {
             "持盾 X 顶开".to_string()
@@ -348,6 +356,12 @@ impl Ui {
         let status = if let Some(c) = cast {
             if c.interrupted {
                 "打断".into()
+            } else if c.kind==2 && c.charge_ticks>0 && c.beats==0 {
+                format!("蓄力 {}%",100*c.charge_ticks/42)
+            } else if c.channel && c.complete() {
+                "耗油续射".into()
+            } else if c.field().is_some() {
+                format!("区域 {:.1}s",(c.final_age()+c.linger()-c.age(b.tick)) as f32/60.)
             } else if c.complete() {
                 "释放".into()
             } else if c.beats > 0 {
@@ -362,7 +376,7 @@ impl Ui {
         } else if !me.can_cast() {
             "动作中".into()
         } else {
-            "就绪".into()
+            match k {1=>"长按续射",2=>"长按蓄力",_=>"就绪"}.into()
         };
         self.txt(
             478,

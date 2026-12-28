@@ -172,7 +172,7 @@ impl Tutorial {
                 Lesson::Switch => c.lock = input.lock,
                 Lesson::Melee => c.melee = input.melee,
                 Lesson::Guard => c.guard = input.guard,
-                Lesson::Skill => c.skill = input.skill,
+                Lesson::Skill => { c.skill = input.skill; c.skill_held=input.skill_held; }
                 Lesson::Burst => c.burst = input.burst,
                 _ => {}
             }

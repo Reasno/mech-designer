@@ -45,6 +45,11 @@ pub struct Cast {
     pub radius: f32,
     pub beats: u8,
     pub interrupted: bool,
+    pub charge_ticks: u32,
+    tracking: bool,
+    pub channel: bool,
+    pub ground: [f32;3],
+    field_clear: bool,
 }
 impl Cast {
     pub fn age(&self, tick: u32) -> u32 {
@@ -53,9 +58,10 @@ impl Cast {
     pub fn linger(&self) -> u32 {
         match self.kind {
             2 => 25,
-            3 => 36,
+            3 => 180,
             4 => 43,
-            5 => 48,
+            5 => 270,
+            1 => 170,
             _ => 30,
         }
     }
@@ -80,12 +86,60 @@ impl Cast {
     pub fn complete(&self) -> bool {
         self.beats as usize == Self::offsets(self.kind).len()
     }
+    pub fn field(&self) -> Option<([f32;3], f32)> {
+        if !self.complete() || self.interrupted || !self.field_clear {return None;}
+        match self.kind {3=>Some((self.end,2.)),5=>Some((self.ground,3.)),_=>None}
+    }
+    fn covers(&self,map:usize,bot:&Bot)->bool {
+        self.field().is_some_and(|(p,r)| {
+            (bot.x-p[0]).hypot(bot.z-p[2])<=r && (bot.y-p[1]).abs()<1.5
+                && arena::clear(map,[p[0],p[1]+0.45,p[2]],bot.pos())
+        })
+    }
 }
 fn gap(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 pub(super) fn forward(p: [f32; 3], q: [f32; 3], s: f32) -> [f32; 3] {
     std::array::from_fn(|k| p[k] + (q[k] - p[k]) * s)
+}
+pub(super) const FALCON_SPEED: f32 = 16.;
+
+fn falcon_aim(origin: [f32; 3], target: &Bot) -> [f32; 3] {
+    let q = target.pos();
+    let lead = (gap(origin, q) / FALCON_SPEED).min(0.12);
+    std::array::from_fn(|k| q[k] + [target.vx, target.vy, target.vz][k] * lead)
+}
+
+pub(super) fn steer_falcon(shot: &mut Shot, target: &Bot) {
+    let q = falcon_aim(shot.p, target);
+    let [x, y, z] = std::array::from_fn(|k| q[k] - shot.p[k]);
+    if x.hypot(z).hypot(y) < 0.001 {
+        return;
+    }
+    let yaw = shot.v[0].atan2(shot.v[2]);
+    let pitch = shot.v[1].atan2(shot.v[0].hypot(shot.v[2]));
+    let yaw = yaw + wrap(x.atan2(z) - yaw).clamp(-8. * DT, 8. * DT);
+    let pitch = pitch + (y.atan2(x.hypot(z)) - pitch).clamp(-7. * DT, 7. * DT);
+    let planar = pitch.cos() * FALCON_SPEED;
+    shot.v = [yaw.sin() * planar, pitch.sin() * FALCON_SPEED, yaw.cos() * planar];
+}
+// One clipped segment drives the sight, pilot flash and main beam collision.
+fn beam_end(map: usize, p: [f32; 3], q: [f32; 3], radius: f32, yaw: f32) -> [f32; 3] {
+    let d = gap(p, q);
+    let dir = if d > 0.01 {
+        std::array::from_fn(|n| (q[n] - p[n]) / d)
+    } else {
+        [yaw.sin(), 0., yaw.cos()]
+    };
+    let mut end = p;
+    for step in 1..=(radius * 16.).ceil() as u32 {
+        let t = (step as f32 / 16.).min(radius);
+        let v = std::array::from_fn(|n| p[n] + t * dir[n]);
+        if v[1] <= 0. || arena::solid(map, v[0], v[1], v[2], 0.) { break; }
+        end = v;
+    }
+    end
 }
 impl Battle {
     pub(super) fn impact(
@@ -129,24 +183,17 @@ impl Battle {
         };
         let mut end = q;
         if k == 2 {
-            // Trace the same segment used by both the brass sight line and damage.
-            end = p;
-            let dir = if d > 0.01 {
-                std::array::from_fn(|n| (q[n] - p[n]) / d)
-            } else {
-                [yaw.sin(), 0., yaw.cos()]
-            };
-            for step in 1..=(radius * 16.).ceil() as u32 {
-                let t = (step as f32 / 16.).min(radius);
-                let v = std::array::from_fn(|n| p[n] + t * dir[n]);
-                if v[1] <= 0. || arena::solid(self.map, v[0], v[1], v[2], 0.) {
-                    break;
-                }
-                end = v;
-            }
+            end = beam_end(self.map, p, q, radius, yaw);
         } else if k == 3 {
             end = forward(p, q, (radius / d).min(1.));
             end[1] = arena::floor(self.map, end[0], end[2], end[1]) + 0.07;
+            // Anchor cannot be deployed through cover. Trace back to a visible footprint.
+            let target=end;
+            for step in (0..=60).rev() {
+                let spot=forward(p,target,step as f32/60.);
+                end=[spot[0],arena::floor(self.map,spot[0],spot[2],spot[1])+0.07,spot[2]];
+                if arena::clear(self.map,p,[end[0],end[1]+0.5,end[2]]) {break;}
+            }
         }
         self.casts.push(Cast {
             owner: i,
@@ -161,6 +208,11 @@ impl Battle {
             delay,
             beats: 0,
             interrupted: false,
+            charge_ticks: 0,
+            tracking: k == 2 && b.skill_held,
+            channel: k==1 && b.skill_held,
+            ground:[p[0],arena::floor(self.map,p[0],p[2],b.y)+0.06,p[2]],
+            field_clear:k!=3 || arena::clear(self.map,p,[end[0],end[1]+0.5,end[2]]),
         });
         let b = &mut self.bots[i];
         b.cd[3] = spec.n("cooldown");
@@ -172,36 +224,71 @@ impl Battle {
         b.vz = 0.;
         self.cue = 3;
     }
-    /// Control attached to telegraphed techniques. The anchor slam is the only
-    /// root source: it locks a grounded victim's actuators for a short beat.
-    pub(super) fn apply_kit_control(&mut self, kind: u8, j: usize, beat: u8) {
-        let grounded = kind == 3
-            && beat == 1
-            && {
-                let b = &self.bots[j];
-                b.y <= arena::floor(self.map, b.x, b.z, b.y) + 0.25
-            };
-        let b = &mut self.bots[j];
-        match kind {
-            0 => b.apply_slow(1.6, 0.45),
-            2 => b.apply_slow(1.8, 0.45),
-            3 => {
-                b.apply_slow(2.0, 0.40);
-                if grounded {
-                    b.apply_root(0.9);
-                }
-            }
-            _ => {}
-        }
+    pub(super) fn field_bonus(&self,i:usize)->f32 {
+        let b=&self.bots[i];
+        if self.casts.iter().any(|c|c.kind==5 && c.team==b.team && c.age(self.tick)<c.final_age()+c.linger() && c.covers(self.map,b)) {1.25} else {1.}
     }
     pub(super) fn advance_casts(&mut self) {
         let mut n = 0;
         while n < self.casts.len() {
-            let c = self.casts[n];
+            let mut c = self.casts[n];
             let age = c.age(self.tick);
             if age >= c.final_age() + c.linger() {
                 self.casts.remove(n);
                 continue;
+            }
+            let caster = &self.bots[c.owner];
+            if c.kind == 1 && caster.alive() && caster.act == Action::Skill
+                && !c.interrupted && (!c.complete() || c.channel)
+            {
+                let target = &self.bots[caster.target];
+                if target.alive() && target.team != c.team {
+                    c.target = caster.target;
+                    c.source = caster.pos();
+                    c.end = target.pos();
+                    c.yaw = (c.end[0] - c.source[0]).atan2(c.end[2] - c.source[2]);
+                    self.casts[n] = c;
+                }
+            }
+            if c.tracking && caster.alive() && caster.act == Action::Skill {
+                let target = &self.bots[caster.target];
+                if target.alive() {
+                    c.target = caster.target;
+                    c.source = caster.pos();
+                    let mut aim = target.pos();
+                    // Lead ordinary lateral movement across the pilot flash. A dodge
+                    // or change of direction after lock still evades the main beam.
+                    let lead = Cast::offsets(2)[1] as f32 * DT;
+                    if arena::clear(self.map, c.source, aim) {
+                        (aim[0], aim[2]) = arena::move_axis(self.map, target.x, target.y, target.z,
+                            (target.vx * lead).clamp(-0.9,0.9), (target.vz * lead).clamp(-0.9,0.9));
+                    }
+                    c.yaw = (aim[0]-c.source[0]).atan2(aim[2]-c.source[2]);
+                    c.end = beam_end(self.map, c.source, aim, c.radius, c.yaw);
+                }
+                c.tracking = caster.skill_held;
+                self.casts[n] = c;
+            }
+            let bot=&mut self.bots[c.owner];
+            if c.kind==2 && bot.act==Action::Skill && !c.interrupted {bot.yaw=c.yaw;}
+            if c.channel && (!bot.skill_held || !bot.alive() || bot.act!=Action::Skill) {
+                self.casts[n].channel=false;
+            }
+            if c.kind==2 && c.beats==0 && !c.interrupted && bot.alive() && bot.act==Action::Skill
+                && c.tracking && age>=c.delay && c.charge_ticks<42 {
+                self.casts[n].delay+=1; self.casts[n].charge_ticks+=1; bot.hold+=DT;
+                if self.casts[n].charge_ticks==42 {self.casts[n].tracking=false;}
+                n+=1; continue;
+            }
+            if c.complete() && self.casts[n].channel {
+                let ticks=age-c.final_age();
+                let cost=24.*DT;
+                if ticks<=144 && bot.fuel>=cost && !bot.hot {
+                    bot.fuel-=cost; bot.hold=0.18;
+                    if ticks%12==0 {
+                        self.fire_falcon(c, 0.);
+                    }
+                } else {self.casts[n].channel=false;}
             }
             if !c.complete() && !c.interrupted {
                 let b = &self.bots[c.owner];
@@ -214,6 +301,12 @@ impl Battle {
                 } else if age >= c.delay + Cast::offsets(c.kind)[c.beats as usize] {
                     self.casts[n].beats += 1;
                     self.release(c, c.beats);
+                }
+            }
+            let field=self.casts[n];
+            if field.kind==3 && field.complete() {
+                for bot in &mut self.bots {
+                    if bot.alive() && bot.team!=field.team && field.covers(self.map,bot) {bot.apply_slow(2.*DT,0.4);}
                 }
             }
             n += 1
@@ -240,7 +333,9 @@ impl Battle {
                     });
                     return;
                 }
-                let power = if c.kind == 0 { power } else { power * if beat == 0 { 0.30 } else { 0.70 } };
+                // Pilot beam and anchor marker telegraph the damaging impact.
+                if beat==0 {return;}
+                let power=power*(1.+0.80*c.charge_ticks as f32/42.);
                 let axis: [f32; 3] = std::array::from_fn(|k| c.end[k] - p[k]);
                 for j in 0..self.bots.len() {
                     let b = &self.bots[j];
@@ -271,7 +366,7 @@ impl Battle {
                             q[n] - if c.kind == 3 { c.end[n] } else { p[n] }
                         }), beat != 0);
                         if landed {
-                            self.apply_kit_control(c.kind, j, beat);
+                            self.launch(c.owner,j);
                         }
                     }
                 }
@@ -280,44 +375,7 @@ impl Battle {
                 if beat == 0 {
                     self.bots[c.owner].aim_gen += 1;
                 }
-                let q = c.end;
-                let d = (q[0] - p[0]).hypot(q[2] - p[2]).max(0.5);
-                if self.shots.len() < 96 {
-                    let side = [-1., 0., 1.][beat as usize];
-                    let yaw = c.yaw + side * 0.13;
-                    let start = [
-                        p[0] + c.yaw.cos() * side * 0.30,
-                        p[1] + side.abs() * 0.13,
-                        p[2] - c.yaw.sin() * side * 0.30,
-                    ];
-                    if !arena::clear(self.map, p, start)
-                        || arena::solid(self.map, start[0], start[1], start[2], 0.)
-                    {
-                        return;
-                    }
-                    self.shots.push(Shot {
-                        path: FlightPath::new(start),
-                        action_id: id,
-                        width: 0.37,
-                        p: start,
-                        v: [yaw.sin() * 16., (q[1] - p[1]) / d * 16., yaw.cos() * 16.],
-                        owner: c.owner,
-                        target: c.target,
-                        lock_epoch: self.bots[c.target].aim_gen,
-                        damage: power / 3.,
-                        ttl: c.radius / 16.,
-                        wait: 0.,
-                        age: 0.,
-                        bounce: 0,
-                        cluster_carrier:false,
-                        cluster_hits:0,
-                        kind: 6,
-                        alt: true,
-                        home: arena::clear(self.map, p, q),
-                        slow: 0.55,
-                        slow_time: 1.2,
-                    });
-                }
+                self.fire_falcon(c, [-1., 0., 1.][beat as usize]);
             }
             4 => {
                 for (i, b) in self.bots.iter_mut().enumerate() {
@@ -332,7 +390,7 @@ impl Battle {
                         } else {
                             power
                         };
-                        b.shield_t = 3.;
+                        b.shield_t = 5.;
                         b.shielding = Some(c.owner);
                     }
                 }
@@ -347,6 +405,50 @@ impl Battle {
                 }
             }
         }
+    }
+
+    fn fire_falcon(&mut self, cast: Cast, side: f32) {
+        let target = &self.bots[cast.target];
+        if self.shots.len() >= 96 || !target.alive() || target.team == cast.team {
+            return;
+        }
+        let p = cast.source;
+        let q = target.pos();
+        let offset = [
+            p[0] + cast.yaw.cos() * side * 0.30,
+            p[1] + side.abs() * 0.13,
+            p[2] - cast.yaw.sin() * side * 0.30,
+        ];
+        let start = if arena::clear(self.map, p, offset) { offset } else { p };
+        let home = arena::clear(self.map, start, q);
+        let predicted = falcon_aim(start, target);
+        let aim = if home && arena::clear(self.map, start, predicted) { predicted } else { q };
+        let [x, y, z] = std::array::from_fn(|k| aim[k] - start[k]);
+        let yaw = x.atan2(z) + side * 0.08;
+        let pitch = y.atan2(x.hypot(z));
+        let planar = pitch.cos() * FALCON_SPEED;
+        self.shots.push(Shot {
+            path: FlightPath::new(start),
+            action_id: cast.born * 4 + cast.owner as u32,
+            width: 0.37,
+            p: start,
+            v: [yaw.sin() * planar, pitch.sin() * FALCON_SPEED, yaw.cos() * planar],
+            owner: cast.owner,
+            target: cast.target,
+            lock_epoch: target.aim_gen,
+            damage: self.bots[cast.owner].d.p(4).n("power") / 3.,
+            ttl: cast.radius / FALCON_SPEED,
+            wait: 0.,
+            age: 0.,
+            bounce: 0,
+            cluster_carrier: false,
+            cluster_hits: 0,
+            kind: 6,
+            alt: true,
+            home,
+            slow: 1.,
+            slow_time: 0.,
+        });
     }
 }
 
@@ -381,6 +483,98 @@ mod tests {
         assert!(b.casts[0].complete());
     }
     #[test]
+    fn falcon_tracks_strafing_and_altitude_but_respects_dodge_and_cover() {
+        let measure = |distance: f32, vx: f32, jump: bool, dodge: bool, cover: bool| {
+            let mut b = placed(1, false);
+            b.training = true; // Count contacts without a hit changing the prescribed path.
+            b.bots[1].z = distance;
+            if cover {
+                b.map = 1;
+                b.bots[0].x = 3.5;
+                b.bots[0].z = -4.9;
+                b.bots[1].x = 3.5;
+                b.bots[1].z = 3.5;
+            }
+            b.special(0);
+            let last = b.casts[0].final_age();
+            for tick in 1..=120 {
+                b.tick = tick;
+                let t = tick as f32 * DT;
+                let step = dodge && tick > last;
+                if dodge && tick == last + 1 {
+                    b.bots[1].aim_gen += 1;
+                }
+                if !cover {
+                    let target = &mut b.bots[1];
+                    target.x = vx * t + if step { ((tick - last) as f32 * 0.24).min(2.4) } else { 0. };
+                    target.vx = vx;
+                    if jump {
+                        target.y = if t < 0.5 { t * 4. } else { (4. - t * 4.).max(0.) };
+                        target.vy = if t < 0.5 { 4. } else if t < 1. { -4. } else { 0. };
+                    }
+                }
+                b.advance_casts();
+                b.projectiles();
+                if dodge && tick == last + 1 {
+                    assert!(b.shots.iter().all(|s| !s.home));
+                }
+            }
+            b.fx.iter().filter(|fx| fx.kind == ImpactKind::Hit && fx.pair == Some((0, 1))).count()
+        };
+        let steady = measure(5., 0., false, false, false);
+        let strafe = measure(8., 5., false, false, false);
+        let airborne = measure(8., -3., true, false, false);
+        let dodge = measure(8., 0., false, true, false);
+        let cover = measure(8., 0., false, false, true);
+        println!("Falcon contacts out of 3: steady {steady}, strafe {strafe}, airborne {airborne}, dodge {dodge}, cover {cover}");
+        assert_eq!([steady, strafe, airborne, dodge, cover], [3, 3, 3, 0, 0]);
+    }
+    #[test]
+    fn falcon_volley_and_followup_land_without_knockdown() {
+        let mut b = placed(1, false);
+        b.bots[1].z = 6.;
+        let hp = b.bots[1].hp;
+        b.bots[0].skill_held = true;
+        b.special(0);
+        let mut contacts = 0;
+        for tick in 1..=90 {
+            b.tick = tick;
+            b.advance_casts();
+            b.projectiles();
+            assert_ne!(b.bots[1].act, Action::Down);
+            assert!(b.bots[1].recovery.is_none());
+            contacts += b.fx.iter().filter(|fx| fx.born == tick && fx.kind == ImpactKind::Hit && fx.pair == Some((0, 1))).count();
+            if contacts == 4 { break; }
+        }
+        println!("Falcon opening and first followup: {contacts} hits, {} damage, no knockdown", hp - b.bots[1].hp);
+        assert_eq!(contacts, 4);
+        assert_eq!(b.bots[1].combo, 3);
+    }
+    #[test]
+    fn falcon_switches_only_unlaunched_drones_during_the_volley_and_channel() {
+        let mut b = placed(1, true);
+        b.bots[2].x = -2.;
+        b.bots[3].x = 2.;
+        b.bots[0].target = 2;
+        b.bots[0].skill_held = true;
+        b.special(0);
+        let c = b.casts[0];
+        for tick in 1..=c.final_age() + 12 {
+            b.tick = tick;
+            if tick == c.delay + 1 {
+                b.bots[0].target = 3;
+                b.bots[0].y = 0.4;
+            }
+            if tick == c.final_age() + 1 {
+                b.bots[0].target = 2;
+            }
+            b.advance_casts();
+        }
+        assert_eq!(b.shots.iter().map(|s| s.target).collect::<Vec<_>>(), [2, 3, 3, 2]);
+        assert_eq!(b.shots[1].p, b.bots[0].pos());
+        assert!(b.shots[0].v[0] < 0. && b.shots[1].v[0] > 0. && b.shots[3].v[0] < 0.);
+    }
+    #[test]
     fn six_commands_keep_the_approved_shell() {
         for d in &combat_builds() {
             let v = d.visual_parts();
@@ -391,6 +585,118 @@ mod tests {
                 assert_eq!(other.visual_parts(), v);
             }
         }
+    }
+    #[test]
+    fn root_sets_up_anchor_against_the_same_sideways_input() {
+        let mut damage=[0;2];
+        for setup in [false,true] {
+            let mut b=placed(3,false); b.drill=true;
+            b.bots[1].d.parts[3]=0;
+            if setup {
+                b.fire(1,true);
+                for _ in 0..60 {b.advance(Some(Cmd::default())); if b.bots[0].root>0. {break;}}
+                assert!(b.bots[0].root>1.);
+            }
+            let hp=b.bots[0].hp;
+            b.special(1);
+            for _ in 0..53 {b.advance(Some(Cmd{x:1.,..Default::default()}));}
+            damage[setup as usize]=hp-b.bots[0].hp;
+        }
+        println!("lateral target: anchor alone {}, with pulse root {}",damage[0],damage[1]);
+        assert_eq!(damage[0],0);assert!(damage[1]>100);
+    }
+    #[test]
+    fn charge_and_channel_trade_time_and_fuel_for_output() {
+        let fire=|hold:bool| {
+            let mut b=placed(2,false); b.drill=true;
+            for t in 0..92 {b.advance(Some(Cmd{skill:t==0,skill_held:hold,..Default::default()}));}
+            b.bots[1].max-b.bots[1].hp
+        };
+        let (tap,full)=(fire(false),fire(true));
+        println!("beam damage: tap {tap}, full {full}");
+        assert!(tap>0 && full>tap*17/10);
+        let mut b=placed(1,false);b.drill=true;
+        let tank=b.bots[0].fuel;
+        for t in 0..58 {b.advance(Some(Cmd{skill:t==0,skill_held:true,..Default::default()}));}
+        assert!(b.casts[0].channel && tank-b.bots[0].fuel>9.);
+        let fuel=b.bots[0].fuel;
+        b.advance(Some(Cmd::default()));
+        assert!(!b.casts[0].channel && b.bots[0].fuel==fuel);
+        let mut dry=placed(1,false);dry.drill=true;dry.bots[0].fuel=1.;
+        for t in 0..40 {dry.advance(Some(Cmd{skill:t==0,skill_held:true,..Default::default()}));}
+        assert!(!dry.casts[0].channel && dry.bots[0].fuel>=0.);
+    }
+    #[test]
+    fn charging_beam_tracks_strafing_until_release_or_full_charge() {
+        for (hold,dodge,expected_hit) in [(0,false,false),(48,false,true),(90,false,true),(48,true,false)] {
+            let mut b=placed(2,false);
+            b.bots[1].z=5.;
+            b.bots[0].skill_held=hold>0;
+            b.special(0);
+            let hp=b.bots[1].hp;
+            let mut locked=None;
+            for tick in 1..=100 {
+                b.tick=tick;
+                b.bots[0].skill_held=tick<hold;
+                let vx=if dodge && locked.is_some() {-5.} else {5.};
+                b.bots[1].vx=vx;
+                b.bots[1].x+=vx*DT;
+                b.advance_casts();
+                let cast=b.casts[0];
+                if let Some(segment)=locked {
+                    assert_eq!(cast.end,segment);
+                } else if cast.beats>0 {
+                    locked=Some(cast.end);
+                }
+                if cast.complete() {break;}
+            }
+            assert_eq!(b.bots[1].hp<hp,expected_hit,"hold {hold} dodge {dodge}");
+        }
+    }
+    #[test]
+    fn held_beam_switches_lock_but_stops_at_cover() {
+        let mut b=placed(2,true); b.map=1;
+        b.bots[0].x=3.5; b.bots[0].z=-4.9; b.bots[0].skill_held=true;
+        b.bots[0].target=2; b.special(0);
+        b.bots[3].x=3.5;b.bots[3].z=3.5;b.bots[0].target=3;
+        let hp=b.bots[3].hp;
+        for tick in 1..90 {
+            b.tick=tick;b.advance_casts();
+            assert_eq!(b.casts[0].target,3);
+            assert!(b.casts[0].end[2]<b.bots[3].z);
+            if b.casts[0].complete(){break;}
+        }
+        assert_eq!(b.bots[3].hp,hp);
+    }
+    #[test]
+    fn fields_obey_teams_radius_and_expiration() {
+        let mut b=placed(5,true); b.special(0);pop(&mut b);
+        assert_eq!(b.field_bonus(0),1.25);assert_eq!(b.field_bonus(1),1.25);
+        assert_eq!(b.field_bonus(2),1.);
+        b.bots[1].x=4.;assert_eq!(b.field_bonus(1),1.);
+        b.tick+=270; b.advance_casts();assert_eq!(b.field_bonus(0),1.);
+        let mut b=placed(3,true);b.special(0);
+        b.bots[2].x=5.;b.bots[3].x=5.;pop(&mut b);
+        b.bots[2].x=0.;b.bots[1].z=b.bots[2].z;b.advance_casts();
+        assert!(b.bots[2].control_scale()<0.5 && b.bots[1].control_scale()==1.);
+        b.tick+=180;b.advance_casts();assert!(b.casts.is_empty());
+    }
+    #[test]
+    fn intact_shield_blocks_launch_and_control_until_it_expires() {
+        let mut b=placed(4,false);b.drill=true;
+        b.special(0);pop(&mut b);
+        assert_eq!(b.bots[0].shield,100.);
+        let hp=b.bots[0].hp;
+        assert!(!b.hit(1,0,60.,42));
+        assert_eq!(b.bots[0].hp,hp);
+        assert_eq!(b.bots[0].shield,40.);
+        assert!(b.bots[0].recovery.is_none());
+        b.bots[0].apply_root(1.);
+        assert_eq!(b.bots[0].root,0.);
+        for _ in 0..300 {b.advance(Some(Cmd::default()));}
+        assert_eq!(b.bots[0].shield,0.);
+        b.bots[0].apply_root(1.);
+        assert_eq!(b.bots[0].root,1.);
     }
     #[test]
     fn all_six_resolve_once_after_their_tell() {
@@ -405,17 +711,17 @@ mod tests {
                 0 | 2 | 3 => assert!(b.bots[2].hp < hp),
                 1 => {
                     assert_eq!(b.shots.len(), 3);
-                    assert!(b.shots.iter().all(|s| s.kind == 6 && s.damage == 46.));
+                    assert!(b.shots.iter().all(|s| s.kind == 6 && s.damage == 80.));
                     assert_eq!(b.bots[0].aim_gen, 1);
                 }
                 4 => {
-                    assert_eq!(b.bots[0].shield, 185.);
+                    assert_eq!(b.bots[0].shield, 100.);
                     assert_eq!(b.bots[1].shielding, Some(0));
                     assert_eq!(b.bots[2].shield, 0.);
                     let ally_hp = b.bots[1].hp;
-                    assert!(!b.hit(2, 1, 170., 100));
+                    assert!(!b.hit(2, 1, 90., 100));
                     assert_eq!(b.bots[1].hp, ally_hp);
-                    assert_eq!(b.bots[1].shield, 15.);
+                    assert_eq!(b.bots[1].shield, 10.);
                 }
                 _ => {
                     assert_eq!(b.bots[0].fuel, 70.);
@@ -489,9 +795,9 @@ mod tests {
                     assert_eq!(b.bots[2].hp, hp);
                 }
                 1 => assert_eq!(b.shots.len(), 1),
-                2 | 3 => assert!(b.bots[2].hp < hp),
+                2 | 3 => assert_eq!(b.bots[2].hp, hp),
                 4 => {
-                    assert_eq!(b.bots[0].shield, 92.5);
+                    assert_eq!(b.bots[0].shield, 50.);
                     assert_eq!(b.bots[1].shield, 0.);
                 }
                 _ => {

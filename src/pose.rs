@@ -333,7 +333,10 @@ pub fn shield_press(base: usize, age: f32) -> Pose {
 }
 
 pub fn technique(cast: &mech_designer::sim::Cast, tick: u32, alpha: f32) -> Pose {
-    let age = cast.age(tick) as f32 + alpha;
+    let mut age = cast.age(tick) as f32 + alpha;
+    if cast.channel && cast.complete() && age>=cast.final_age() as f32 {
+        age=cast.final_age() as f32 + (age-cast.final_age() as f32)%12.;
+    }
     let warm = (age / cast.delay as f32).clamp(0., 1.);
     let settle = (1. - (age - cast.final_age() as f32).max(0.) / 9.).clamp(0., 1.);
     let mut pose = sample("guard", warm).map(|x| x * settle);

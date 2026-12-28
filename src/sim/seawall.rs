@@ -12,6 +12,7 @@ const SHOVE: MeleeBeat = MeleeBeat {
     damage: 46.,
     drive: 1.25,
     knockback: 8.2,
+    finisher: false,
 };
 
 impl Bot {

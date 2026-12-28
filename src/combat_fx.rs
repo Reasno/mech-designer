@@ -154,6 +154,17 @@ impl Brush {
         let col = pigment(c.kind, c.team);
         let yaw = c.yaw;
         let base = add(p, [0., -0.52, 0.]);
+        if let Some((center,r))=c.field() {
+            self.arc(center,r,0.07,0.,TAU,36,col,0.85);
+            let beacon=add(center,[0.,0.34,0.]);
+            self.seal(beacon,0.32,age*0.04,col,0.95);
+            for i in 0..3 {
+                self.arc(center,r-0.14,0.045,age*0.022+i as f32*TAU/3.,1.2,12,IV,0.75);
+            }
+        }
+        if c.kind==2 && c.charge_ticks>0 && c.beats==0 {
+            self.arc(p,0.25+0.48*c.charge_ticks as f32/42.,0.06,age*0.12,TAU,24,IV,0.92);
+        }
         for at in c.beats_at().take(Cast::offsets(c.kind).len() - 1) {
             let u = ((b.tick - at) as f32 + f) / 11.;
             if u >= 1. {
@@ -263,7 +274,8 @@ impl Brush {
                 let muzzle = add(p, mul(dir, 0.43));
                 let end = c.end;
                 if c.complete() {
-                    self.ribbon(muzzle, end, 0.145 * o, 0.085 * o, col, 0.83 * o);
+                    let core=1.+0.8*c.charge_ticks as f32/42.;
+                    self.ribbon(muzzle, end, 0.145 * o * core, 0.085 * o * core, col, 0.83 * o);
                     self.ribbon(muzzle, end, 0.045 * o, 0.028 * o, IV, o);
                     for strand in 0..2 {
                         for i in 0..28 {
@@ -541,6 +553,7 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
             pen.arc(add(p,[0.,-0.58,0.]),0.54,0.06,b.yaw,TAU,14,BR,0.85);
         }
         if b.root > 0. {
+            // Golden cage marks roots; other tactical cues use distinct silhouettes.
             // Root: a bright golden containment cage — full base ring,
             // rotating lock arcs and two elevated hoops.
             let foot = add(p, [0., -0.60, 0.]);
@@ -601,6 +614,18 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
                 0x62d8ff,
                 0.7,
             );
+        }
+        if b.rally>0. {
+            for side in [-1.,1.] {
+                let a=b.yaw+side*PI*0.5;
+                pen.ribbon(polar(p,0.44,a,0.08),polar(p,0.35,a,0.39),0.055,0.018,0x85ffab,0.95);
+            }
+        }
+        if b.breach>0. {
+            for j in 0..3 {
+                let a=j as f32*TAU/3.;
+                pen.arc(add(p,[0.,0.60,0.]),0.34,0.08,a,1.05,8,0xff805e,0.95);
+            }
         }
         if b.parry_window() {
             pen.arc(add(p, [0., 0.10, 0.]), 0.72, 0.05, b.phase, TAU, 18, 0xfff0a8, 0.95);

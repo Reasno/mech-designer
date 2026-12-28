@@ -295,16 +295,13 @@ mod parry_and_control {
     }
 
     #[test]
-    fn anchor_slam_roots_and_slow_fields_come_from_heavy_weapons() {
+    fn pulse_secondary_roots_and_heavy_beam_slows() {
         let mut b = rig([2, 2, 0, 0, 3], false);
-        b.apply_kit_control(3, 1, 0);
-        assert!(b.bots[1].root <= 0.);
-        assert!(b.bots[1].slow > 0.);
-        b.apply_kit_control(3, 1, 1);
+        b.bots[0].x=0.; b.bots[0].z=-2.; b.bots[1].x=0.; b.bots[1].z=2.;
+        b.fire(0,true);
+        for _ in 0..65 {b.advance(Some(Cmd::default())); if b.bots[1].root>0. {break;} }
         assert!(b.bots[1].root > 0.8);
-        let z = b.bots[1].z;
-        run(&mut b, Cmd { z: 1., ..Default::default() }, 12);
-        assert!((b.bots[1].z - z).abs() < 0.01);
+        assert_eq!(b.bots[1].control_scale(),0.);
 
         let mut gun = rig([2, 2, 0, 3, 2], false);
         gun.fire(0, false);

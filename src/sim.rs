@@ -3,6 +3,8 @@ use crate::{
     parts::{BurstKind, Design, Rng},
 };
 mod techniques;
+mod recovery;
+pub use recovery::Recovery;
 mod equipment;
 mod seawall;
 #[cfg(test)]
@@ -90,6 +92,7 @@ pub struct Cmd {
     pub sub: bool,
     pub melee: bool,
     pub skill: bool,
+    pub skill_held: bool,
     pub jump: bool,
     pub rise: bool,
     pub dash: bool,
@@ -133,9 +136,9 @@ pub struct HitReaction {
     pub direction: [f32; 2],
 }
 pub const MELEE: [MeleeBeat; 3] = [
-    MeleeBeat { hit: 5, link: 10, end: 15, reach: 1.65, damage: 45., drive: 1.1, knockback: 1.1 },
-    MeleeBeat { hit: 5, link: 10, end: 16, reach: 1.8, damage: 55., drive: 1.6, knockback: 1.6 },
-    MeleeBeat { hit: 8, link: 0, end: 21, reach: 2.05, damage: 85., drive: 3.5, knockback: 0. },
+    MeleeBeat { hit: 5, link: 10, end: 15, reach: 1.65, damage: 45., drive: 1.1, knockback: 1.1, finisher:false },
+    MeleeBeat { hit: 5, link: 10, end: 16, reach: 1.8, damage: 55., drive: 1.6, knockback: 1.6, finisher:false },
+    MeleeBeat { hit: 8, link: 0, end: 21, reach: 2.05, damage: 85., drive: 3.5, knockback: 0., finisher:true },
 ];
 pub struct MeleeBeat {
     pub hit: u32,
@@ -145,6 +148,7 @@ pub struct MeleeBeat {
     damage: f32,
     drive: f32,
     knockback: f32,
+    finisher: bool,
 }
 #[derive(Clone)]
 pub struct Bot {
@@ -169,6 +173,8 @@ pub struct Bot {
     pub dead: f32,
     pub respawn_hp: i32,
     pub protect: f32,
+    pub recovery: Option<Recovery>,
+    skill_held: bool,
     pub guard: bool,
     guard_recharge: f32,
     guard_needs_release: bool,
@@ -177,6 +183,9 @@ pub struct Bot {
     pub flash: f32,
     pub shield: f32,
     pub shield_t: f32,
+    pub rally: f32,
+    pub breach: f32,
+    breach_source: Option<(usize, u32)>,
     pub slow: f32,
     pub slow_factor: f32,
     pub slow_total: f32,
@@ -263,6 +272,11 @@ impl Bot {
             flash: 0.,
             shield: 0.,
             shield_t: 0.,
+            rally: 0.,
+            breach: 0.,
+            breach_source: None,
+            recovery: None,
+            skill_held: false,
             slow: 0.,
             slow_factor: 1.,
             slow_total: 0.,
@@ -329,7 +343,7 @@ impl Bot {
     }
     /// 护幕护盾存在时免疫减速与定身；取更强的减速系数并刷新持续时间。
     pub fn apply_slow(&mut self, duration: f32, factor: f32) {
-        if self.shield > 0. || duration <= 0. {
+        if self.shield > 0. || self.protect > 0. || self.act == Action::Down || duration <= 0. {
             return;
         }
         if self.slow <= 0. || factor < self.slow_factor {
@@ -341,7 +355,7 @@ impl Bot {
         self.slow = self.slow.max(duration);
     }
     pub fn apply_root(&mut self, duration: f32) {
-        if self.shield > 0. || duration <= 0. {
+        if self.shield > 0. || self.protect > 0. || self.act == Action::Down || duration <= 0. {
             return;
         }
         if duration > self.root {
@@ -420,7 +434,7 @@ pub struct Shot {
     pub kind: u8,
     pub alt: bool,
     pub home: bool,
-    /// Control applied on hit by homing kit projectiles (slow duration/factor).
+    /// Movement control applied on a clean hit.
     pub slow: f32,
     pub slow_time: f32,
 }
@@ -971,13 +985,17 @@ impl Battle {
             z = 0.;
         }
         let melee_range = if b.burst_kind() == BurstKind::Raging { 2.1 } else { 1.75 };
+        let setup = matches!(b.d.parts[4],2|3) && b.d.parts[3]==0 && b.cd[3]<=0.
+            && sight && d<12. && t.root<=0. && t.vx.hypot(t.vz)>1.5;
         Cmd {
             x,
             z,
             shoot: sight && d < b.d.p(3).n("range") && (b.d.parts[3] != 5 || d > 4.7),
-            sub: sight && d < 14. && clock % 70 < 14,
+            sub: setup || (b.d.parts[3]==4 && threat && b.shield<=0.) ||
+                (b.d.parts[3]==1 && b.rally<=0. && self.bots.iter().any(|a|a.team==b.team && a.act==Action::Skill && dist(a,b)<5.)) ||
+                (sight && d < 14. && clock % 70 < 14),
             melee: answer_close || d < melee_range,
-            skill: match b.d.parts[4] {
+            skill: !setup && match b.d.parts[4] {
                 0 => sight && (d < 3.4 || threat),
                 1 => sight && d < 12.,
                 2 => sight && d < 14.5,
@@ -985,6 +1003,7 @@ impl Battle {
                 4 => guard_ally || threat || (d < 6. && b.hp < b.max * 2 / 3),
                 _ => (sight && d < 9.) || b.fuel < b.d.p(2).n("tank") * 0.47,
             },
+            skill_held: match b.d.parts[4] {1 => sight && b.fuel > 25., 2 => t.root > 0.35, _ => false},
             jump: (!sight && clock % 100 < 6)
                 || b.equipment.ai_stuck >= 2
                 || (b.d.parts[1] == 3 && b.equipment.rebound > 0. && threat),
@@ -1023,6 +1042,7 @@ impl Battle {
         for i in 0..n {
             if self.training && i != 0 {
                 dec(&mut self.bots[i].flash);
+                dec(&mut self.bots[i].breach);
                 self.bots[i].recover_action();
                 continue;
             }
@@ -1068,6 +1088,7 @@ impl Battle {
             let opponent = paced && self.bots[i].team != self.bots[0].team;
             let b = &mut self.bots[i];
             b.old = [b.x, b.y, b.z];
+            b.skill_held = c.skill_held;
             if opponent {
                 let wants_attack = c.shoot || c.sub || c.melee || c.skill;
                 if !wants_attack {
@@ -1111,6 +1132,8 @@ impl Battle {
                 &mut b.chain,
                 &mut b.burst,
                 &mut b.shield_t,
+                &mut b.rally,
+                &mut b.breach,
                 &mut b.slow,
                 &mut b.root,
                 &mut b.overdrive,
@@ -1130,6 +1153,7 @@ impl Battle {
                 b.shield = 0.;
                 b.shielding = None
             }
+            if b.recovering(self.map) { continue; }
             if b.chain == 0. {
                 b.combo = 0
             }
@@ -1409,7 +1433,7 @@ impl Battle {
             }){
                 self.bots[i].equipment.ram=false;
                 let b=&mut self.bots[j];
-                if !b.guard && !b.equipment.braced && !(self.training && j!=0) {
+                if !b.guard && b.protect<=0. && b.act!=Action::Down && !b.equipment.braced && !(self.training && j!=0) {
                     for _ in 0..5 {(b.x,b.z)=arena::move_axis(self.map,b.x,b.y,b.z,sx*0.18,sz*0.18);}
                 }
                 self.impact(self.bots[j].pos(),self.bots[i].team,ImpactKind::Chip,[sx,0.,sz],Some((i,j)));
@@ -1445,6 +1469,7 @@ impl Battle {
             }
         }
         for (i, dir) in self.pending_parry.drain(..) {
+            if self.bots[i].recovery.is_some() { continue; }
             self.bots[i].recoil(
                 HitReaction {
                     duration: 0.30,
@@ -1532,8 +1557,12 @@ impl Battle {
         b.guard_needs_release = false;
         b.counter = 0.;
         b.protect = 1.;
+        b.recovery=None;
         b.shield = 0.;
         b.shield_t = 0.;
+        b.rally=0.;
+        b.breach=0.;
+        b.breach_source=None;
         b.slow = 0.;
         b.slow_factor = 1.;
         b.slow_total = 0.;
@@ -1625,10 +1654,10 @@ impl Battle {
         // Kinetic/energy weapons briefly stall actuators on a clean hit.
         // Spread guns and volley pods keep their identity as damage patterns.
         let (slow_factor, slow_time) = match (k, alt) {
-            (0, true) => (0.55, 1.1),
-            (2, _) => (0.60, 1.0),
-            (3, _) => (0.50, 1.3),
-            (4, _) => (0.60, 1.1),
+            (2, true) => (0.38, 1.8),
+            (2, false) => (0.60, 1.0),
+            (3, false) => (0.50, 1.3),
+            (4, false) => (0.60, 1.1),
             _ => (1., 0.),
         };
         for n in 0..count {
@@ -1677,6 +1706,19 @@ impl Battle {
                 slow: slow_factor,
                 slow_time,
             })
+        }
+        if alt && matches!(k,1|4) {
+            let team=b.team;
+            for ally in &mut self.bots {
+                if !ally.alive() || ally.team!=team || ally.recovery.is_some() {continue;}
+                let q=ally.pos();
+                if (q[0]-p[0]).hypot(q[2]-p[2]).hypot(q[1]-p[1])>5. || !arena::clear(self.map,p,q) {continue;}
+                if k==1 {
+                    ally.rally=2.5;
+                } else if ally.shield<=0. {
+                    ally.shield=48.; ally.shield_t=2.5; ally.shielding=Some(i);
+                }
+            }
         }
         self.cue = 1;
     }
@@ -1761,6 +1803,8 @@ impl Battle {
                         (o[2] - s.p[2]) * 14. / d,
                     ]
                 }
+            } else if s.home && t.alive() && s.kind == 6 {
+                techniques::steer_falcon(s, t);
             } else if s.home && t.alive() && s.age < 0.30 && s.kind != 3 {
                 let v = t.pos();
                 let f = norm(v[0] - s.p[0], v[2] - s.p[2]);
@@ -1824,7 +1868,7 @@ impl Battle {
                 {
                     let point = techniques::forward(old, s.p, u);
                     finish(s, point);
-                    hits.push((s.owner, j, s.damage, s.action_id, point, s.v, s.slow, s.slow_time));
+                    hits.push((s.owner, j, s.damage, s.action_id, point, s.v, s.slow, s.slow_time,s.kind,s.alt));
                     if cluster {cluster_contacts.push((s.action_id,j));}
                     return false;
                 }
@@ -1836,9 +1880,17 @@ impl Battle {
         for (id,j) in cluster_contacts {
             for s in self.shots.iter_mut().filter(|s|s.action_id==id && s.kind==5 && !s.alt) {s.cluster_hits |= 1<<j;}
         }
-        for (i, j, d, id, p, v, slow, slow_time) in hits {
-            if self.hit_at(i, j, d, id, p, v, false) && slow_time > 0. {
-                self.bots[j].apply_slow(slow_time, slow);
+        for (i, j, d, id, p, v, slow, slow_time,kind,alt) in hits {
+            if self.resolve_hit(i, j, d, id, p, v, false, None, kind != 6) {
+                if kind==0 && alt {self.bots[j].apply_root(1.15);}
+                else if kind==3 && alt && self.bots[j].alive() && self.bots[j].act!=Action::Down {
+                    let source=Some((self.bots[i].team,id));
+                    if self.bots[j].breach_source!=source {
+                        self.bots[j].breach=2.4;
+                        self.bots[j].breach_source=source;
+                    }
+                }
+                else if slow_time>0. {self.bots[j].apply_slow(slow_time,slow);}
             }
         }
         for (p, v) in ric {
@@ -1852,7 +1904,9 @@ impl Battle {
     fn hit_direct(&mut self, i: usize, j: usize, d: f32, id: u32, beat: Option<&MeleeBeat>) -> bool {
         let p = self.bots[j].pos();
         let from = self.bots[i].pos();
-        self.resolve_hit(i, j, d, id, p, std::array::from_fn(|n| p[n] - from[n]), true, beat)
+        let landed=self.resolve_hit(i, j, d, id, p, std::array::from_fn(|n| p[n] - from[n]), true, beat, true);
+        if landed && beat.is_some_and(|m| m.finisher) {self.launch(i,j);}
+        landed
     }
     fn hit_at(
         &mut self,
@@ -1864,11 +1918,11 @@ impl Battle {
         dir: [f32; 3],
         direct: bool,
     ) -> bool {
-        self.resolve_hit(i, j, d, id, p, dir, direct, None)
+        self.resolve_hit(i, j, d, id, p, dir, direct, None, true)
     }
     fn resolve_hit(
         &mut self, i: usize, j: usize, mut d: f32, id: u32, p: [f32; 3],
-        dir: [f32; 3], direct: bool, beat: Option<&MeleeBeat>,
+        dir: [f32; 3], direct: bool, beat: Option<&MeleeBeat>, can_knock_down: bool,
     ) -> bool {
         if !self.bots[j].alive() || self.bots[j].protect > 0. || self.bots[j].act == Action::Down {
             return false;
@@ -1876,6 +1930,9 @@ impl Battle {
         if self.bots[i].burst > 0. {
             d *= BURST_DAMAGE;
         }
+        d *= self.field_bonus(i).max(if self.bots[i].rally>0. {1.18} else {1.});
+        let can_exploit = self.bots[j].breach>0. && self.bots[j].breach_source
+            .is_some_and(|(team, shot)|team==self.bots[i].team && shot!=id);
         let victim_burst = self.bots[j].burst > 0.;
         let victim_kind = self.bots[j].burst_kind();
         let attacker = self.bots[i].pos();
@@ -1961,6 +2018,10 @@ impl Battle {
             self.cue = self.cue.max(0);
             return false;
         }
+        if !guarded && can_exploit {
+            d *= 1.40;
+            b.breach=0.;
+        }
         let dmg = (d
             * (1. - b.d.p(0).n("armor") / 100.)
             * [1., 0.8, 0.65, 0.50][b.combo.min(3) as usize])
@@ -1995,7 +2056,8 @@ impl Battle {
                 b.recoil(reaction, true, if b.equipment.braced {0.} else {speed});
             }
             b.chain = 0.55;
-            b.combo += 1;
+            // Falcon pressure still scales combo damage, but cannot trigger a knockdown.
+            b.combo = (b.combo + 1).min(if can_knock_down { 4 } else { 3 });
             if b.combo >= 4 {
                 b.act = Action::Down;
                 b.hold = 0.58;
@@ -2202,6 +2264,54 @@ mod contact_tests {
         assert_eq!(b.bots[1].hp, hp);
     }
     #[test]
+    fn secondary_support_applies_to_self_and_visible_wingman_only() {
+        for arm in [1,4] {
+            let mut b=duel();
+            b.bots[0].d.parts[3]=arm;
+            b.fire(0,true);
+            for i in 0..4 {
+                let bot=&b.bots[i];
+                assert_eq!(bot.rally>0.,arm==1 && i<2);
+                assert_eq!(bot.shield>0.,arm==4 && i<2);
+            }
+            let hp=b.bots[2].hp;
+            if arm==1 {
+                b.hit(1,2,100.,100);
+                assert_eq!(hp-b.bots[2].hp,116);
+            } else {
+                let hp=b.bots[1].hp;
+                assert!(!b.hit(2,1,40.,100));
+                assert_eq!((b.bots[1].hp,b.bots[1].shield),(hp,8.));
+                b.bots[1].shield=150.; b.bots[1].shield_t=4.;
+                b.fire(0,true);
+                assert_eq!((b.bots[1].shield,b.bots[1].shield_t),(150.,4.));
+            }
+            for (map,x,z1,z2) in [(0,0.,-4.,4.),(1,-4.,-2.,2.)] {
+                let mut b=duel();b.map=map;
+                b.bots[0].x=x;b.bots[0].z=z1;b.bots[1].x=x;b.bots[1].z=z2;
+                b.bots[0].d.parts[3]=arm;b.fire(0,true);
+                assert_eq!((b.bots[1].shield,b.bots[1].rally),(0.,0.));
+            }
+        }
+    }
+    #[test]
+    fn breach_reserves_one_followup_for_the_marking_team() {
+        let mut damage=[0;2];
+        for exploit in [false,true] {
+            let mut b=duel(); b.drill=true;
+            b.bots[0].d.parts[3]=3; b.fire(0,true);
+            for _ in 0..24 {b.advance(Some(Cmd::default()));}
+            assert!(b.bots[2].breach>2.);
+            assert_eq!(b.bots[2].slow,0.);
+            if !exploit { b.bots[2].breach=0.; }
+            let hp=b.bots[2].hp;
+            assert!(b.hit(1,2,100.,300));
+            damage[exploit as usize]=hp-b.bots[2].hp;
+            assert_eq!(b.bots[2].breach,0.);
+        }
+        assert!(damage[1] as f32 >= damage[0] as f32*1.38);
+    }
+    #[test]
     fn guard_has_a_facing_and_downed_targets_ignore_damage() {
         let mut b = duel();
         b.bots[0].guard = true;
@@ -2282,10 +2392,10 @@ mod contact_tests {
         let hp = b.bots[0].hp;
         assert!(b.hit_direct(2, 0, MELEE[2].damage, 2, Some(&MELEE[2])));
         assert!(hp - b.bots[0].hp > 60);
-        assert_eq!(b.bots[0].act, Action::GuardBreak);
+        assert_eq!(b.bots[0].act, Action::Down);
         assert_eq!(b.fx.last().unwrap().kind, ImpactKind::GuardBreak);
         b.advance(Some(Cmd { step: true, burst: true, shoot: true, ..guard }));
-        assert_eq!(b.bots[0].act, Action::GuardBreak);
+        assert_eq!(b.bots[0].act, Action::Down);
         assert!(!b.bots[0].can_cast());
     }
     #[test]
@@ -2390,7 +2500,7 @@ mod contact_tests {
                     ..Cmd::default()
                 }));
                 if b.bots[2].hp < hp {
-                    assert_eq!(b.bots[2].act, Action::Stagger);
+                    assert_eq!(b.bots[2].act, if b.bots[0].melee_step==2 {Action::Down} else {Action::Stagger});
                     hits.push((b.bots[0].melee_step, hp - b.bots[2].hp, b.bots[2].vz));
                 }
             }
@@ -2400,7 +2510,7 @@ mod contact_tests {
         }
     }
     #[test]
-    fn melee_finisher_keeps_targets_in_follow_up_range_even_on_guard_break() {
+    fn finisher_launches_even_on_guard_break_and_denies_followups_until_escape() {
         for guard in [false, true] {
             let mut b = duel();
             b.drill = true;
@@ -2410,17 +2520,19 @@ mod contact_tests {
             b.bots[2].guard = guard;
             b.bots[2].fuel = 10.;
             assert!(b.hit_direct(0, 2, MELEE[2].damage, 1, Some(&MELEE[2])));
-            assert_eq!(b.bots[2].act, if guard { Action::GuardBreak } else { Action::Stagger });
-            for _ in 0..30 {
+            assert_eq!(b.bots[2].act, Action::Down);
+            let hp=b.bots[2].hp;
+            let mut jumped=false;
+            for tick in 0..128 {
+                if b.bots[2].protect<=0. && b.bots[2].recovery.is_none() {break;}
+                assert!(!b.hit(0,2,90.,tick));
                 b.advance(Some(Cmd::default()));
+                jumped|=b.bots[2].recovery==Some(Recovery::Jumping) && b.bots[2].y>0.8;
             }
             let gap = dist(&b.bots[0], &b.bots[2]);
-            assert!(gap <= MELEE[0].reach + 0.45, "guard={guard}: target drifted to {gap:.3}");
-            let hp = b.bots[2].hp;
-            for _ in 0..8 {
-                b.advance(Some(Cmd { melee: true, ..Cmd::default() }));
-            }
-            assert!(b.bots[2].hp < hp, "guard={guard}: follow-up missed");
+            assert!(jumped && gap>4., "guard={guard}: gap={gap:.3}");
+            assert_eq!(b.bots[2].hp,hp);
+            assert!(b.hit(0,2,20.,200));
         }
     }
     #[test]

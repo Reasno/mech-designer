@@ -43,11 +43,18 @@ try{
         await wait(()=>mechState.techniquePreview?.beats===2);
     }
     await tap('KeyU');await wait(()=>mechState.page==='Fight' && mechState.ready);
+    const targetHp=await page.evaluate(()=>mechState.targetHp);
     await page.evaluate(()=>{window.recorded=[];window.snapDuel=true});
     for(let attempt=0;attempt<4;attempt++){await tap('KeyC');if(await page.evaluate(()=>mechState.cooldown>0))break;}
     await wait(()=>mechState.cooldown>0);
     try{await wait(()=>window.recorded.some(s=>s.cast?.fired));}catch(e){
         console.error(await page.evaluate(()=>({state:mechState,observations:recorded.slice(0,24).map(f=>[f.tick,f.cast])})));await page.screenshot({path:path.join(out,'failed.png')});throw e;}
+    if(i===1){
+        await page.waitForFunction(hp=>mechState.targetHp<=hp-160,targetHp);
+        const target=await page.evaluate(()=>({action:mechState.targetAction,hp:mechState.targetHp}));
+        assert.notEqual(target.action,'Down');
+        console.log('Falcon opening damage',targetHp-target.hp,'target action',target.action);
+    }
     await page.waitForTimeout(850);
     const frames=await page.evaluate(()=>{window.snapDuel=false;return window.recorded});
     const active=frames.filter(f=>f.cast?.id===i);assert(active.some(f=>f.cast.fired));
@@ -62,6 +69,21 @@ try{
     await fs.writeFile(path.join(dir,'timing.json'),JSON.stringify(frames.map(({tick,cast})=>({tick,cast}))));
     console.log('R2',i,'frames',frames.length,'beats',best.cast.beats,'first',best.cast.delay,'last',best.cast.finalAge);
     await tap('KeyP');await wait(()=>mechState.page==='Parts');
+    if(i===1 || i===2){
+        await tap('KeyU');await wait(()=>mechState.page==='Fight' && mechState.ready);
+        const fuel=await page.evaluate(()=>mechState.fuel);
+        await page.keyboard.down('KeyC');
+        if(i===1){
+            await page.waitForFunction(f=>mechState.cast?.channel && mechState.fuel<f-8,fuel);
+            await page.screenshot({path:path.join(out,'channel.png')});
+            await page.keyboard.up('KeyC');await wait(()=>mechState.cast && !mechState.cast.channel);
+        }else{
+            await wait(()=>mechState.cast?.charge>=18 && !mechState.cast.beats);
+            await page.screenshot({path:path.join(out,'charge.png')});
+            await page.keyboard.up('KeyC');await wait(()=>mechState.cast?.fired && mechState.targetAction==='Down');
+        }
+        await tap('KeyP');await wait(()=>mechState.page==='Parts');
+    }
  }
  await tap('Enter');await wait(()=>mechState.page==='Desk' && mechState.skill===5);
  await tap('KeyO');await wait(()=>mechState.page==='Brief');await tap('KeyE');await tap('ArrowDown');await tap('Space');await tap('KeyP');await wait(()=>mechState.page==='Fight' && mechState.duo && mechState.map===1);

@@ -175,7 +175,7 @@
         "sub_cd": 1.7,
         "range": 14,
         "main": "点射",
-        "alt": "蓄发迟滞"
+        "alt": "蓄发定身"
       },
       {
         "id": "arm1",
@@ -185,11 +185,11 @@
         "cost": 350,
         "damage": 60,
         "cooldown": 0.56,
-        "sub_damage": 80,
-        "sub_cd": 1.35,
+        "sub_damage": 48,
+        "sub_cd": 6.0,
         "range": 12,
         "main": "短连射",
-        "alt": "双线封路"
+        "alt": "协同增伤"
       },
       {
         "id": "arm2",
@@ -199,8 +199,8 @@
         "cost": 400,
         "damage": 84,
         "cooldown": 0.72,
-        "sub_damage": 108,
-        "sub_cd": 1.65,
+        "sub_damage": 78,
+        "sub_cd": 3.0,
         "range": 13,
         "main": "弧射迟滞",
         "alt": "反弹迟滞"
@@ -213,11 +213,11 @@
         "cost": 450,
         "damage": 96,
         "cooldown": 0.95,
-        "sub_damage": 132,
-        "sub_cd": 2.1,
+        "sub_damage": 72,
+        "sub_cd": 3.8,
         "range": 19,
         "main": "直束迟滞",
-        "alt": "扫束迟滞"
+        "alt": "破甲标记"
       },
       {
         "id": "arm4",
@@ -227,11 +227,11 @@
         "cost": 500,
         "damage": 92,
         "cooldown": 0.85,
-        "sub_damage": 112,
-        "sub_cd": 1.9,
+        "sub_damage": 54,
+        "sub_cd": 6.5,
         "range": 11,
         "main": "往返迟滞",
-        "alt": "滞留迟滞"
+        "alt": "回旋护盾"
       },
       {
         "id": "arm5",
@@ -245,7 +245,7 @@
         "sub_cd": 2.4,
         "range": 15,
         "main": "远距展开",
-        "alt": "延发"
+        "alt": "双波爆发"
       }
     ],
     [
@@ -254,7 +254,7 @@
         "name": "海墙截击",
         "cost": 300,
         "cooldown": 10,
-        "effect": "正面扇扫，截弹迟滞",
+        "effect": "正面截弹，横扫击飞",
         "windup": 0.24,
         "range": 3.6,
         "power": 162
@@ -264,17 +264,17 @@
         "name": "猎隼分袭",
         "cost": 350,
         "cooldown": 11,
-        "effect": "猎隼分袭，断导减速",
+        "effect": "三隼分袭，长按耗油续射",
         "windup": 0.28,
         "range": 13,
-        "power": 138
+        "power": 240
       },
       {
         "id": "kit2",
         "name": "断层贯射",
         "cost": 400,
         "cooldown": 13,
-        "effect": "贯穿射线，命中减速",
+        "effect": "长按蓄力，松手贯射",
         "windup": 0.52,
         "range": 15,
         "power": 166
@@ -284,7 +284,7 @@
         "name": "深锚震击",
         "cost": 450,
         "cooldown": 12,
-        "effect": "震击落点，减速定身",
+        "effect": "标点击飞，留下减速区",
         "windup": 0.7,
         "range": 12,
         "power": 190
@@ -294,17 +294,17 @@
         "name": "堡垒护幕",
         "cost": 500,
         "cooldown": 15,
-        "effect": "护己护友，免疫控制",
+        "effect": "五秒护盾，护己护友",
         "windup": 0.22,
         "range": 3,
-        "power": 185
+        "power": 100
       },
       {
         "id": "kit5",
         "name": "堆芯超频",
         "cost": 600,
         "cooldown": 15,
-        "effect": "回充喷射，主副射加速",
+        "effect": "自身超频，圈内增伤",
         "windup": 0.26,
         "range": 0,
         "power": 70

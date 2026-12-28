@@ -83,7 +83,12 @@ fn battle_pose(u: &mech_designer::sim::Bot, i: usize, casts: &[mech_designer::si
                tick: u32, floor: f32, alpha: f32) -> Pose {
     let fly = u.y > floor + 0.12;
     let (clip, t) = match u.act {
-        Action::Down => ("down", 1. - u.hold / 0.58),
+        Action::Down => match u.recovery {
+            Some(mech_designer::sim::Recovery::Jumping) => ("jump", ((5.8-u.vy)/11.6).clamp(0.,1.)),
+            Some(mech_designer::sim::Recovery::Rising) => ("return", 1.-u.hold/0.20),
+            Some(mech_designer::sim::Recovery::Launched) => ("down", ((3.8-u.vy)/7.6).clamp(0.,1.)),
+            None => ("down", 1. - u.hold / 0.58),
+        },
         Action::Melee => (
             ["melee", "melee_return", "melee_finish"][u.melee_step as usize],
             ((tick - u.melee_born) as f32 + alpha)

@@ -158,6 +158,7 @@ impl App {
             melee: held(B::X),
             sub: held(B::R1),
             skill: edge(B::R2),
+            skill_held: held(B::R2),
             step: edge(B::L2),
             step_held: held(B::L2),
             guard: held(B::L1),
@@ -519,6 +520,10 @@ impl App {
                     .into();
                 state["action"] = format!("{:?}", me.act).into();
                 state["fuel"] = me.fuel.into();
+                state["subReady"] = (me.cd[1]<=0.).into();
+                state["rally"] = me.rally.into();
+                state["shield"] = me.shield.into();
+                state["targetBreach"] = target.breach.into();
                 state["guarding"] = me.guard.into();
                 state["shieldCounter"] = me.shield_counter_ready().into();
                 state["slow"] = me.slow.into();
@@ -549,6 +554,7 @@ impl App {
                 if let Some(c) = b.casts.iter().find(|c| c.owner == focus) {
                     state["cast"] = serde_json::json!({
                         "id":c.kind,"age":c.age(b.tick),"delay":c.delay,"beats":c.beats,
+                        "charge":c.charge_ticks,"channel":c.channel,"field":c.field().map(|(_,r)|r),
                         "finalAge":c.final_age(),"fired":c.complete(),"interrupted":c.interrupted
                     });
                 }

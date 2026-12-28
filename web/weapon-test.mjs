@@ -7,7 +7,7 @@ try{
  const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1});let errs=[];page.on('pageerror',e=>errs.push(e.message));
  await page.addInitScript(()=>{let state;Object.defineProperty(window,'mechState',{get:()=>state,set:s=>{
      state=s;if(!window.reel||s.page!=='Fight'||s.tick-window.lastTick<2||window.reel.length>260)return;
-     window.lastTick=s.tick;window.reel.push({tick:s.tick,action:s.action,meleeStep:s.meleeStep,targetAction:s.targetAction,disc:s.disc,hp:s.targetHp,releases:s.releases,contacts:s.contacts,pic:document.querySelector('canvas').toDataURL('image/jpeg',.94)});
+     window.lastTick=s.tick;window.reel.push({tick:s.tick,action:s.action,meleeStep:s.meleeStep,targetAction:s.targetAction,distance:s.distance,disc:s.disc,hp:s.targetHp,releases:s.releases,contacts:s.contacts,pic:document.querySelector('canvas').toDataURL('image/jpeg',.94)});
  }})});
  const tap=async k=>{await page.keyboard.down(k);await page.waitForTimeout(82);await page.keyboard.up(k);await page.waitForTimeout(90)};
  const at=async pg=>page.waitForFunction(p=>window.mechState?.page===p,pg,{timeout:20000});
@@ -31,6 +31,9 @@ try{
     await tap('Space');await ticks(27);
     await tap('KeyE');await ticks(58);
     const frames=await done('arm-'+k);let releases=frames.flatMap(s=>s.releases);
+    if(k===1)assert((await page.evaluate(()=>mechState.rally))>0,'R1 rally on caster');
+    if(k===3)assert((await page.evaluate(()=>mechState.targetBreach))>0,'R1 paints the target');
+    if(k===4)assert.equal(await page.evaluate(()=>mechState.shield),48,'R1 overshield');
     assert(releases.some(([id,alt])=>id===k&&!alt),'main '+k);assert(releases.some(([id,alt])=>id===k&&alt),'alt '+k);
     assert(frames.some(s=>s.contacts.some(([kind,born])=>kind==='Hit'&&s.tick-born<=3)&&s.targetAction==='Stagger'),'shot staggers target '+k);
     assert.equal(frames.at(-1).targetAction,'Idle','target recovers after the volley '+k);
@@ -60,18 +63,20 @@ try{
     }
     if(k===4) {
         await page.keyboard.down('ArrowDown');await page.waitForFunction(()=>mechState.distance>9.2,null,{timeout:8000});
-        await page.keyboard.up('ArrowDown');await ticks(78);await begin();await tap('KeyE');
+        await page.keyboard.up('ArrowDown');await page.waitForFunction(()=>mechState.subReady);await begin();await tap('KeyE');
         await ticks(20);await page.keyboard.down('ArrowLeft');await ticks(28);await page.keyboard.up('ArrowLeft');await ticks(31);
         const path=await done('return');assert(path.some(s=>s.disc==='hold')&&path.some(s=>s.disc==='return'),'hover then return');
     }
     if(k===1){
         await page.keyboard.down('ArrowUp');await page.waitForFunction(()=>mechState.distance<1.55,null,{timeout:10000});await page.keyboard.up('ArrowUp');
-        await begin();await page.keyboard.down('KeyI');await ticks(43);await page.keyboard.up('KeyI');await ticks(10);
+        await begin();await page.keyboard.down('KeyI');await ticks(150);await page.keyboard.up('KeyI');await ticks(3);
         const cuts=await done('cut');
         assert.deepEqual([...new Set(cuts.map(s=>s.meleeStep).filter(Boolean))],[1,2,3]);
         const hits=new Set(cuts.flatMap(s=>s.contacts.filter(([kind,born])=>kind==='Hit'&&born>=cuts[0].tick).map(([,born])=>born)));
         assert.equal(hits.size,3,'one contact per melee beat');
-        assert(cuts.some(s=>s.meleeStep===3&&s.targetAction==='Stagger')&&cuts.at(-1).hp<cuts[0].hp);
+        assert(cuts.some(s=>s.meleeStep===3&&s.targetAction==='Down')&&cuts.at(-1).hp<cuts[0].hp);
+        const launch=cuts.find(s=>s.targetAction==='Down'),escaped=cuts.find(s=>s.tick>launch.tick&&s.targetAction==='Idle');
+        assert(escaped && escaped.hp===launch.hp && escaped.distance>4,'forced escape leaves melee range despite held attack');
     }
     await tap('KeyP');await at('Parts');
  }
