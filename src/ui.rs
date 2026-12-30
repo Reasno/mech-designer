@@ -21,6 +21,7 @@ const DIM: u32 = 0x53655d;
 const MINT: u32 = 0x32665f;
 const BRASS: u32 = 0x915230;
 pub struct Ui {
+    pub hints: crate::input_hints::InputHints,
     pub s: f32,
     pub ox: f32,
     pub oy: f32,
@@ -36,7 +37,7 @@ pub struct Ui {
     bench_selection: std::cell::Cell<(Page, usize, f32)>,
 }
 impl Ui {
-    pub fn load(root: &Path) -> Self {
+    pub fn load(root: &Path, config: &gizlet_device_input::InputConfig) -> Self {
         let w = unsafe { r::GetScreenWidth() };
         let h = unsafe { r::GetScreenHeight() };
         let s = (w as f32 / 640.).min(h as f32 / 480.).max(0.1);
@@ -77,6 +78,7 @@ impl Ui {
             font_paths.push(c);
         }
         Self {
+            hints: crate::input_hints::InputHints::new(config),
             s,
             ox: (w as f32 - 640. * s) * 0.5,
             oy: (h as f32 - 480. * s) * 0.5,
@@ -136,9 +138,18 @@ impl Ui {
         font
     }
     pub fn txt(&self, x: i32, y: i32, text: &str, k: usize, c: u32) {
-        let f = self.font_for(text, k);
-        let s = CString::new(text).unwrap();
+        self.text_in_width(x, y, text, k, c, None);
+    }
+    fn text_in_width(&self, x: i32, y: i32, text: &str, k: usize, c: u32, width: Option<i32>) {
+        let text = self.hints.render(text);
+        let f = self.font_for(&text, k);
+        let s = CString::new(text.as_ref()).unwrap();
         unsafe {
+            let size = f.baseSize as f32;
+            let size = width.map_or(size, |width| {
+                let measured = r::MeasureTextEx(f, s.as_ptr(), size, 0.).x;
+                size * (width as f32 * self.s / measured.max(1.)).min(1.)
+            });
             r::DrawTextEx(
                 f,
                 s.as_ptr(),
@@ -146,17 +157,18 @@ impl Ui {
                     x: (self.ox + x as f32 * self.s).round(),
                     y: (self.oy + y as f32 * self.s).round(),
                 },
-                f.baseSize as f32,
+                size,
                 0.,
                 color(c),
             )
         }
     }
     pub fn centered(&self, x: i32, y: i32, text: &str, k: usize, c: u32) {
-        let f = self.font_for(text, k);
-        let a = CString::new(text).unwrap();
+        let text = self.hints.render(text);
+        let f = self.font_for(&text, k);
+        let a = CString::new(text.as_ref()).unwrap();
         let size = unsafe { r::MeasureTextEx(f, a.as_ptr(), f.baseSize as f32, 0.) };
-        self.txt(x - (size.x / self.s * 0.5) as i32, y, text, k, c)
+        self.txt(x - (size.x / self.s * 0.5) as i32, y, &text, k, c)
     }
     fn swatch(&self, id: usize, x: i32, y: i32, w: i32, h: i32) {
         unsafe {
@@ -193,7 +205,7 @@ impl Ui {
     fn foot(&self, s: &str) {
         self.rect(0, 444, 640, 36, DEEP);
         self.rect(0, 444, 640, 1, 0x95a79b);
-        self.txt(14, 450, s, 0, INK)
+        self.text_in_width(14, 450, s, 0, INK, Some(612))
     }
     fn line(&self, x: i32, y: i32, w: i32, label: &str, sel: bool, h: i32) {
         if sel {
@@ -289,7 +301,7 @@ impl Ui {
                     if applied {
                         "使用中"
                     } else if owned {
-                        "已拥有 · A 装上"
+                        "已拥有 · @a@ 装上"
                     } else {
                         "未解锁 · S 级奖励"
                     },
@@ -327,9 +339,9 @@ impl Ui {
                 }
                 self.foot(if g.message.is_empty() {
                     if owned {
-                        "方向键 选色   L/R 转台   A 装上   B 返回"
+                        "@left@/@right@ 选色   @l1@/@r1@ 转台   @a@ 装上   @b@ 返回"
                     } else {
-                        "方向键 选色   B 返回"
+                        "@left@/@right@ 选色   @b@ 返回"
                     }
                 } else {
                     &g.message
@@ -410,7 +422,7 @@ impl Ui {
                     );
                 }
                 self.foot(if g.message.is_empty() {
-                    "A 载入   X 删除   Y 复制   Select 改名   B 返回"
+                    "@a@ 载入   @x@ 删除   @y@ 复制   @select@ 改名   @b@ 返回"
                 } else {
                     &g.message
                 })
@@ -494,7 +506,7 @@ impl Ui {
                     self.kb_key(bx[i], 356, bw[i], 44, g.kb == KB_BOTTOM_START + i, label);
                 }
                 self.foot(if g.message.is_empty() {
-                    "A选择 空格上屏 L/R选词 L2/R2翻页 X取消 SELECT切语言 Y随机 START保存 B返回"
+                    "@a@选择 空格上屏 @l1@/@r1@选词 @l2@/@r2@翻页 @x@取消 @select@切语言 @y@随机 @start@保存 @b@返回"
                 } else {
                     &g.message
                 })
@@ -509,7 +521,7 @@ impl Ui {
                     4,
                     PAPER,
                 );
-                self.txt(59, 251, "A 确认   B 返回", 1, BRASS)
+                self.txt(59, 251, "@a@ 确认   @b@ 返回", 1, BRASS)
             }
             Page::Brief => self.competition_setup(g),
             Page::Bracket => self.competition_bracket(g),
@@ -553,7 +565,7 @@ impl Ui {
                     self.txt(497, 10, angle, 1, 0xffdfac);
                 } else if shot.ticks == shot.duration() {
                     self.rect(191, 5, 258, 31, 0xffdfac);
-                    self.centered(320, 9, if cup_result.is_some() { "按 START 查看对阵" } else { "按 START 查看结算" }, 3, 0x172e32);
+                    self.centered(320, 9, if cup_result.is_some() { "按 @start@ 查看对阵" } else { "按 @start@ 查看结算" }, 3, 0x172e32);
                 }
                 self.rect(0, 422, 640, 58, DEEP);
                 self.rect(19, 438, 3, 25, hue);
@@ -571,7 +583,7 @@ impl Ui {
                     self.rect(139, 136, 362, 4, BRASS);
                     self.centered(320, 160, "教学完成", 4, PAPER);
                     self.centered(320, 220, "已完成全部操作练习", 1, DIM);
-                    self.centered(320, 280, "A 返回对战准备    Y 重新教学", 1, PAPER);
+                    self.centered(320, 280, "@a@ 返回对战准备    @y@ 重新教学", 1, PAPER);
                 } else if g.page == Page::Pause {
                     self.rect(139, 122, 362, 230, INK);
                     self.centered(320, 135, "暂停", 4, PAPER);
@@ -599,8 +611,12 @@ impl Ui {
                         2,
                         INK,
                     );
-                    self.txt(97, 103, prompt, 0, INK);
-                    self.txt(97, 126, &format!("键盘  {}", tutorial.keyboard()), 0, 0xc5d6c7);
+                    let prompt = if self.hints.keyboard_active && lesson == Lesson::Move {
+                        "按 @up@/@down@/@left@/@right@ 移动机体。"
+                    } else {
+                        prompt
+                    };
+                    self.text_in_width(97, 103, prompt, 0, INK, Some(446));
                 }
             }
             Page::Results => {

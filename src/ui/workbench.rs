@@ -107,9 +107,10 @@ impl Ui {
         self.rect(0, 445, 640, 35, ABYSS);
         self.rect(0, 445, 640, 1, SEAM);
         for &(x, key, label) in keys {
-            self.txt(x, 451, key, 2, COPPER);
-            let f = self.font_for(key, 2);
-            let chars = CString::new(key).unwrap();
+            let key = self.hints.render(key);
+            self.txt(x, 451, &key, 2, COPPER);
+            let f = self.font_for(&key, 2);
+            let chars = CString::new(key.as_ref()).unwrap();
             let w = unsafe { r::MeasureTextEx(f, chars.as_ptr(), f.baseSize as f32, 0.).x };
             self.txt(x + (w / self.s).ceil() as i32 + 8, 452, label, 0, PORCELAIN);
         }
@@ -275,10 +276,10 @@ impl Ui {
         );
         self.bench_controls(&[
             (19, "方向", "选择"),
-            (123, "A", "打开"),
-            (202, "Y", "随机"),
-            (290, "L/R", "转台"),
-            (504, "START", "试战"),
+            (123, "@a@", "打开"),
+            (202, "@y@", "随机"),
+            (290, "@l1@/@r1@", "转台"),
+            (504, "@start@", "试战"),
         ]);
     }
 
@@ -344,15 +345,15 @@ impl Ui {
         self.rect(484, 200, 126, 1, SEAM);
         if g.slot < 3 {
             let (title, first, second) = [
-                [("侧面测距","绕侧保持视线","提前瞄准敌机"),("穿侧急停","绕过敌机换侧","松杆急停转身"),("交替走射","交替主射副射","另一侧提前回位"),("高肩撞击","冲刺右肩擦敌","将敌顶离原位"),("盾压反推","L1 正面挡重击","持盾按 X 顶开"),("配重驻守","原地站稳抗击退","起步先提配重")],
-                [("滑刃","侧步后继续滑行","提前留出空位"),("滚轮","同向滚动加速","急转损失速度"),("踏停","松杆立刻停步","适合掩体边缘"),("弹跃","着地瞬间再按 B","可接一次高跳"),("履带","停稳快速转向","反向须先刹停"),("浮行","离台缓慢滑落","按住 L1 快降")],
-                [("短推","双击 B 短冲","迅速恢复操作"),("快充","落地停步松开 B","静止回充更快"),("折向","冲刺中横推摇杆","可折向一次"),("悬停","升空后松开 B","耗能短暂停高"),("双脉","冲刺后再按 B","接出第二拍"),("巡航","双击并按住 B","持续耗能加速")],
+                [("侧面测距","绕侧保持视线","提前瞄准敌机"),("穿侧急停","绕过敌机换侧","松杆急停转身"),("交替走射","交替主射副射","另一侧提前回位"),("高肩撞击","冲刺右肩擦敌","将敌顶离原位"),("盾压反推","@l1@ 正面挡重击","持盾按 @x@ 顶开"),("配重驻守","原地站稳抗击退","起步先提配重")],
+                [("滑刃","侧步后继续滑行","提前留出空位"),("滚轮","同向滚动加速","急转损失速度"),("踏停","松杆立刻停步","适合掩体边缘"),("弹跃","着地瞬间再按 @b@","可接一次高跳"),("履带","停稳快速转向","反向须先刹停"),("浮行","离台缓慢滑落","按住 @l1@ 快降")],
+                [("短推","双击 @b@ 短冲","迅速恢复操作"),("快充","落地停步松开 @b@","静止回充更快"),("折向","冲刺中横推摇杆","可折向一次"),("悬停","升空后松开 @b@","耗能短暂停高"),("双脉","冲刺后再按 @b@","接出第二拍"),("巡航","双击并按住 @b@","持续耗能加速")],
             ][g.slot][g.candidate];
             self.txt(484, 208, title, 2, COPPER);
             self.txt(484, 244, first, 0, PORCELAIN);
             self.txt(484, 273, second, 0, PORCELAIN);
         } else if g.slot == 3 {
-            for (i, (key, action, cd)) in [("A", "main", "cooldown"), ("R1", "alt", "sub_cd")]
+            for (i, (key, action, cd)) in [("@a@", "main", "cooldown"), ("@r1@", "alt", "sub_cd")]
                 .iter()
                 .enumerate()
             {
@@ -367,7 +368,7 @@ impl Ui {
             self.rect(186, 110, 268, 1, SEAM);
             self.rect(186, 350, 268, 1, SEAM);
             self.mark(g.candidate, 485, 208, 34, COPPER);
-            self.txt(523, 215, "R2", 2, PORCELAIN);
+            self.txt(523, 215, "@r2@", 2, PORCELAIN);
             let effect = p.txt("effect");
             let (first, second) = effect.split_once('，').unwrap_or_else(|| {
                 effect
@@ -408,16 +409,16 @@ impl Ui {
         };
         let mut keys = vec![
             (19, "方向", "选件"),
-            (124, "A", "装配"),
+            (124, "@a@", "装配"),
             if g.slot == 4 {
-                (293, "R2", "重播")
+                (293, "@r2@", "重播")
             } else {
-                (293, "L/R", "转台")
+                (293, "@l1@/@r1@", "转台")
             },
-            (545, "B", "取消"),
+            (545, "@b@", "取消"),
         ];
         if !action.is_empty() {
-            keys.push((202, "Y", action));
+            keys.push((202, "@y@", action));
         }
         self.bench_controls(&keys);
     }

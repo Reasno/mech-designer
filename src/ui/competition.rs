@@ -43,7 +43,7 @@ impl Ui {
             _ => "出击",
         };
 
-        self.band("对战准备", "L1 / R1   切换赛制");
+        self.band("对战准备", "@l1@ / @r1@   切换赛制");
         self.rect(0, 56, 640, 388, INK);
         self.txt(18, 67, "出战配置", 2, PAPER);
         let top = (g.row + 1).saturating_sub(7).min(end.saturating_sub(7));
@@ -88,7 +88,7 @@ impl Ui {
             }
             self.txt(398, 288, &format!("来源   {}", g.source_name(i)), 0, DIM);
             self.txt(398, 319, &format!("成本   {}", g.lineup[i].cost()), 0, DIM);
-            self.txt(398, 352, "Y   随机机体", 0, BRASS);
+            self.txt(398, 352, "@y@   随机机体", 0, BRASS);
         } else {
             self.txt(398, 184, g.mode.title(), 2, PAPER);
             let rules: &[&str] = match g.mode {
@@ -96,7 +96,7 @@ impl Ui {
                 MatchMode::Training => &["两台靶机不会还手", "不限时，无对战结算"],
                 MatchMode::Tournament => &["八台机甲参赛", "三轮单败淘汰", "驾驶夺冠可获 S 级"],
                 MatchMode::LastStanding => &["四机各自为战", "最后幸存者获胜", "180 秒后持续损失耐久", "S 级：获胜且有击坠"],
-                _ if watching => &["全部机体由 AI 驾驶", "L1 / R1 切换机体", "右摇杆转动镜头"],
+                _ if watching => &["全部机体由 AI 驾驶", "@l1@ / @r1@ 切换机体", "右摇杆转动镜头"],
                 _ => &["每队战力 6,000", "每场限时 180 秒"],
             };
             for (n, line) in rules.iter().enumerate() {
@@ -107,9 +107,9 @@ impl Ui {
         self.rect(14, 396, 608, 39, if selected { MINT } else { DEEP });
         if selected { self.rect(14, 396, 4, 39, 0xc59562); }
         self.txt(27, 401, action, 2, INK);
-        self.txt(478, 403, if selected { "A   确认开始" } else { "START   开始" }, 0, INK);
-        self.foot(if selected { "上下  选择       A  确认       B  返回" }
-            else { "上下  选择       左右  调整       B  返回" });
+        self.txt(478, 403, if selected { "@a@   确认开始" } else { "@start@   开始" }, 0, INK);
+        self.foot(if selected { "@up@/@down@  选择       @a@  确认       @b@  返回" }
+            else { "@up@/@down@  选择       @left@/@right@  调整       @b@  返回" });
     }
 
     pub(super) fn last_standing_results(&self, g: &Game, b: &Battle) {
@@ -162,7 +162,7 @@ impl Ui {
         for (i, name) in ["同阵容再战", "调整阵容", "返回工作台"].into_iter().enumerate() {
             self.line(10, 323 + i as i32 * 38, 237, name, row == i, 33);
         }
-        self.foot("上下 选择   A 确认   B 返回工作台");
+        self.foot("@up@/@down@ 选择   @a@ 确认   @b@ 返回工作台");
     }
 
     pub(super) fn competition_bracket(&self, g: &Game) {
@@ -229,8 +229,8 @@ impl Ui {
                 }
             }
         }
-        self.foot(if game.is_none() { "A  返回对战准备" }
-            else if drives { "A / START  驾驶出战      B  退出锦标赛" }
-            else { "A / START  观战      X  快速结算      B  退出锦标赛" });
+        self.foot(if game.is_none() { "@a@  返回对战准备" }
+            else if drives { "@a@ / @start@  驾驶出战      @b@  退出锦标赛" }
+            else { "@a@ / @start@  观战      @x@  快速结算      @b@  退出锦标赛" });
     }
 }

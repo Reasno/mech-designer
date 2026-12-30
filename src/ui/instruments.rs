@@ -224,7 +224,7 @@ impl Ui {
         } else if me.act == Action::GuardBreak && me.alive() {
             "防御崩溃".to_string()
         } else if me.shield_counter_ready() {
-            "持盾 X 顶开".to_string()
+            "持盾 @x@ 顶开".to_string()
         } else if control_root {
             control_label.clone()
         } else if control_slow {
@@ -238,9 +238,9 @@ impl Ui {
         } else if burst_active {
             format!("{}觉醒  {:.1}s", me.d.burst_kind().name(), me.burst)
         } else if b.shield_drill {
-            "L1 挡住蓄发".to_string()
+            "@l1@ 挡住蓄发".to_string()
         } else if b.drill {
-            "START 返回工坊".to_string()
+            "@start@ 返回工坊".to_string()
         } else if !me.alive() {
             "机体复活中".to_string()
         } else if me.hot {
@@ -248,13 +248,13 @@ impl Ui {
         } else if me.overdrive > 0. {
             "堆芯超频中".to_string()
         } else if me.meter >= 100. {
-            format!("SELECT  {}觉醒就绪", me.d.burst_kind().name())
+            format!("@select@  {}觉醒就绪", me.d.burst_kind().name())
         } else if spectator {
-            "L1 / R1 切换机体".to_string()
+            "@l1@ / @r1@ 切换机体".to_string()
         } else if b.last_standing {
             "击坠即淘汰".to_string()
         } else if practice {
-            "START 暂停".to_string()
+            "@start@ 暂停".to_string()
         } else if left == 0 {
             "下次击坠：败北".to_string()
         } else if left < me.d.cost() {
@@ -327,7 +327,7 @@ impl Ui {
         }
         let k = me.d.parts[4] as usize;
         let arm = me.d.p(3);
-        for (j, key, name) in [(0, "A", "cooldown"), (1, "R1", "sub_cd")] {
+        for (j, key, name) in [(0, "@a@", "cooldown"), (1, "@r1@", "sub_cd")] {
             let x = 432 + j as i32 * 99;
             self.rect(x, 349, 98, 25, DEEP);
             self.txt(x + 4, 350, key, 0, INK);
@@ -355,7 +355,7 @@ impl Ui {
                 0xfee2a8
             },
         );
-        self.centered(436, 442, "R2", 2, INK);
+        self.centered(436, 442, "@r2@", 2, INK);
         self.txt(477, 395, &spec.name, 3, PAPER);
         let status = if let Some(c) = cast {
             if c.interrupted {

@@ -47,35 +47,19 @@ impl Lesson {
     pub fn prompt(self) -> (&'static str, &'static str) {
         match self {
             Self::Move => ("移动", "推左摇杆或按方向键，让机体走一段。"),
-            Self::Jump => ("跳跃", "在地面点按 B，跳离地面。"),
-            Self::Rise => ("喷射升空", "松开 B，再按住 B 持续向上飞。"),
-            Self::Dash => ("喷射冲刺", "快速点按两次 B，向前冲刺。"),
-            Self::Step => ("侧步", "冲刺结束后，按住方向，再点按 L2。"),
-            Self::Boost => ("持续加速", "长按 L2 加速，燃料会持续下降。"),
-            Self::Main => ("主武装", "按 A，发射一次主武装。"),
-            Self::Sub => ("副武装", "按 R1，等副武装出膛。"),
-            Self::Switch => ("切换锁定", "按 Y，将准星切到另一台靶机。"),
-            Self::Melee => ("近战", "走近靶机，按住 X 打出三段近战。"),
-            Self::Guard => ("格挡", "按住 L1 防御正面攻击。格挡耗燃料，松开才回充。"),
-            Self::Skill => ("释放大招", "点按 R2，等大招释放。"),
-            Self::Burst => ("觉醒", "按 SELECT 觉醒。轻型机提速，喷射更省燃料。"),
-            Self::Pause => ("暂停和继续", "按 START 暂停，再按 START 继续。"),
-        }
-    }
-    pub fn keyboard(self) -> &'static str {
-        match self {
-            Self::Move => "WASD / 方向键",
-            Self::Jump | Self::Rise | Self::Dash => "J",
-            Self::Step => "Z + 方向",
-            Self::Boost => "长按 Z",
-            Self::Main => "空格",
-            Self::Sub => "E",
-            Self::Switch => "U",
-            Self::Melee => "I",
-            Self::Guard => "Q",
-            Self::Skill => "C",
-            Self::Burst => "O",
-            Self::Pause => "P",
+            Self::Jump => ("跳跃", "在地面点按 @b@，跳离地面。"),
+            Self::Rise => ("喷射升空", "松开 @b@，再按住 @b@ 持续向上飞。"),
+            Self::Dash => ("喷射冲刺", "快速点按两次 @b@，向前冲刺。"),
+            Self::Step => ("侧步", "冲刺结束后，按住方向，再点按 @l2@。"),
+            Self::Boost => ("持续加速", "长按 @l2@ 加速，燃料会持续下降。"),
+            Self::Main => ("主武装", "按 @a@，发射一次主武装。"),
+            Self::Sub => ("副武装", "按 @r1@，等副武装出膛。"),
+            Self::Switch => ("切换锁定", "按 @y@，将准星切到另一台靶机。"),
+            Self::Melee => ("近战", "走近靶机，按住 @x@ 打出三段近战。"),
+            Self::Guard => ("格挡", "按住 @l1@ 防御正面攻击。格挡耗燃料，松开才回充。"),
+            Self::Skill => ("释放大招", "点按 @r2@，等大招释放。"),
+            Self::Burst => ("觉醒", "按 @select@ 觉醒。轻型机提速，喷射更省燃料。"),
+            Self::Pause => ("暂停和继续", "按 @start@ 暂停，再按 @start@ 继续。"),
         }
     }
     fn held(self, c: Cmd) -> bool {
@@ -119,19 +103,12 @@ impl Tutorial {
     pub fn prompt(&self) -> (&'static str, &'static str) {
         let (title, prompt) = self.lesson.prompt();
         if self.boost_ready_to_release() {
-            (title, "松开 L2，结束加速。")
+            (title, "松开 @l2@，结束加速。")
         } else {
             (title, prompt)
         }
     }
 
-    pub fn keyboard(&self) -> &'static str {
-        if self.boost_ready_to_release() {
-            "松开 Z"
-        } else {
-            self.lesson.keyboard()
-        }
-    }
 
     pub(crate) fn pause(&mut self) {
         self.manual_pause = self.lesson == Lesson::Pause;

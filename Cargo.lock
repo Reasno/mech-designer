@@ -109,8 +109,8 @@ dependencies = [
 
 [[package]]
 name = "gizlet-device-input"
-version = "2.0.0"
-source = "git+https://github.com/gizlet/device-input?tag=v2.0.0#3064680d63a1ab5577cecf3349faa5725e37b79e"
+version = "2.3.0"
+source = "git+https://github.com/gizlet/device-input?tag=v2.3.0#21745f43194d21d177cdaecaaefb7c94a329bd6a"
 dependencies = [
  "libc",
  "raylib-sys",
@@ -172,7 +172,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "mech-designer"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "gizlet-device-input",
  "raylib-sys",

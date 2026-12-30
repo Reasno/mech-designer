@@ -1,5 +1,6 @@
 mod combat_fx;
 mod duel_stage;
+mod input_hints;
 mod model;
 mod platform;
 mod pose;
@@ -90,13 +91,14 @@ impl App {
                 r::GetScreenHeight()
             })
         {
-            self.ui = ui::Ui::load(&self.root)
+            self.ui = ui::Ui::load(&self.root, &self.input.config)
         }
         #[cfg(target_os = "emscripten")]
         let active = unsafe { platform::mech_active() != 0 };
         #[cfg(not(target_os = "emscripten"))]
         let active = cfg!(feature = "gizlet-os") || unsafe { r::IsWindowFocused() };
         let f = self.input.read(self.clock as f64);
+        self.ui.hints.keyboard_active = f.keyboard_is_gamepad;
         let held = |b: B| f.active(b);
         let edge = |b: B| held(b) && self.previous & (1 << b as u8) == 0;
         let (sx, sy) = f.mapped.sticks[0];
@@ -725,12 +727,13 @@ fn main() {
     }
     let initial_turn = g.turn;
     let workbench_saved = g.garage.bench.clone();
+    let input = Input::default();
     #[allow(unused_mut)]
     let mut app = Box::new(App {
         g,
         models: model::Models::new(&root),
-        ui: ui::Ui::load(&root),
-        input: Input::default(),
+        ui: ui::Ui::load(&root, &input.config),
+        input,
         previous: 0,
         prior_axis: (0, 0),
         prior_r_axis: (0, 0),
