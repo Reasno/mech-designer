@@ -79,14 +79,6 @@ impl Battle {
         }
     }
 
-    pub(super) fn refund_weapon(&mut self, owner: usize, alt: bool) {
-        let bot = &mut self.bots[owner];
-        let opposite = usize::from(!alt);
-        if !bot.alive() || bot.overdrive <= 0. || bot.cd[opposite] <= 0. { return; }
-        let base = bot.d.p(3).n(if alt { "cooldown" } else { "sub_cd" });
-        bot.cd[opposite] = (bot.cd[opposite] - base * 0.75).max(0.);
-        bot.overdrive = 0.;
-    }
 }
 
 #[cfg(test)]
@@ -218,34 +210,36 @@ mod tests {
     }
 
     #[test]
-    fn overdrive_spends_once_on_confirmed_other_trigger() {
-        let mut b = drill(false, 5.5);
-        b.bots[0].d.parts[4] = 5;
-        b.special(0);
-        frames(&mut b, 58);
-        let armed = b.bots[0].overdrive;
-        b.fire(0, false);
-        frames(&mut b, 20);
-        assert!(b.bots[0].overdrive > 0. && b.bots[0].overdrive < armed);
-        b.bots[0].cd[1] = b.bots[0].d.p(3).n("sub_cd");
-        b.bots[1].shield = 64.;
-        b.bots[1].shield_t = 2.;
-        b.fire(0, false);
-        frames(&mut b, 20);
-        assert!(b.bots[0].overdrive > 0.);
-        assert!((b.bots[0].cd[1] - (3.2 - 20. * DT)).abs() < 0.001);
-        b.bots[1].shield = 0.;
-        let before = b.bots[0].cd[1];
-        b.fire(0, false);
-        frames(&mut b, 20);
-        let refund = before - b.bots[0].cd[1] - 20. * DT;
-        println!("overdrive: R1 cooldown refunded {refund:.3}s ({:.3}s remain)", b.bots[0].cd[1]);
-        assert!((refund - 2.4).abs() < 0.001);
-        assert_eq!(b.bots[0].overdrive, 0.);
-        let remaining = b.bots[0].cd[1];
-        b.fire(0, false);
-        frames(&mut b, 20);
-        assert!((b.bots[0].cd[1] - (remaining - 20. * DT).max(0.)).abs() < 0.001);
+    fn overdrive_quarters_both_firing_intervals_on_misses() {
+        for (alt, base, fast) in [(false, 1.12, 0.28), (true, 3.2, 0.80)] {
+            let interval = |overdrive| {
+                let mut b = drill(false, 15.);
+                b.bots[0].d.parts[4] = 5;
+                if overdrive {
+                    b.special(0);
+                    frames(&mut b, 65);
+                    assert!(b.bots[0].overdrive > 6.);
+                }
+                let hp = b.bots[1].hp;
+                let cmd = Cmd { shoot: !alt, sub: alt, ..Cmd::default() };
+                b.advance(Some(cmd));
+                let born = b.tick;
+                let slot = usize::from(alt);
+                for _ in 0..240 {
+                    let before = b.bots[0].cd[slot];
+                    b.advance(Some(cmd));
+                    if b.bots[0].cd[slot] > before {
+                        assert_eq!(b.bots[1].hp, hp);
+                        return (b.tick - born) as f32 * DT;
+                    }
+                }
+                panic!("weapon did not recharge");
+            };
+            let (normal, accelerated) = (interval(false), interval(true));
+            println!("overdrive {}: {normal:.3}s → {accelerated:.3}s", if alt { "R1" } else { "A" });
+            assert!((normal - base).abs() <= DT + 0.001);
+            assert!((accelerated - fast).abs() <= DT + 0.001);
+        }
     }
 
     #[test]

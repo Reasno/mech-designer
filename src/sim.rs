@@ -23,6 +23,7 @@ const BURST_RECOVERY_RATE: f32 = 1.25;
 const BURST_MOBILITY_SCALE: f32 = 1.20;
 const BURST_FUEL_SCALE: f32 = 0.75;
 const BURST_SHOOT_RATE: f32 = 1.25;
+const OVERDRIVE_SHOOT_RATE: f32 = 4.;
 pub const BURST_DURATION: f32 = 8.;
 const PULSE_ROOT: f32 = 1.55;
 const BREACH_TIME: f32 = 3.6;
@@ -1236,14 +1237,15 @@ impl Battle {
             let melee_pressed = c.melee && !b.melee_held;
             b.melee_held = c.melee;
             let (fx, fz) = norm(pt[0] - b.x, pt[2] - b.z);
-            let shoot_burst =
-                b.burst > 0. && b.burst_kind() == BurstKind::Shooting;
+            let weapon_rate = if b.overdrive > 0. {
+                OVERDRIVE_SHOOT_RATE
+            } else if b.burst > 0. && b.burst_kind() == BurstKind::Shooting {
+                BURST_SHOOT_RATE
+            } else {
+                1.
+            };
             for (slot, cd) in b.cd.iter_mut().enumerate() {
-                let rate = if slot < 2 && shoot_burst {
-                    BURST_SHOOT_RATE
-                } else {
-                    1.
-                };
+                let rate = if slot < 2 { weapon_rate } else { 1. };
                 *cd = (*cd - DT * rate).max(0.);
             }
             for v in [
@@ -2144,9 +2146,6 @@ impl Battle {
         }
         for (i, j, d, id, p, v, slow, slow_time,kind,alt) in hits {
             if self.resolve_hit(i, j, d, id, p, v, false, None, kind != 6) {
-                if kind != 6 {
-                    self.refund_weapon(i, alt);
-                }
                 if kind == HOOK_SHOT {
                     self.attach_tether(i, j);
                 }

@@ -245,6 +245,8 @@ impl Ui {
             "盾压反推".to_string()
         } else if me.counter > 0. && me.alive() {
             "反击就绪".to_string()
+        } else if me.overdrive > 0. {
+            format!("冷却 25%  {:.1}s", me.overdrive)
         } else if burst_active {
             format!("{}觉醒  {:.1}s", me.d.burst_kind().name(), me.burst)
         } else if b.shield_drill {
@@ -255,8 +257,6 @@ impl Ui {
             "机体复活中".to_string()
         } else if me.hot {
             "喷射过热".to_string()
-        } else if me.overdrive > 0. {
-            format!("命中返还冷却 {:.1}s", me.overdrive)
         } else if me.meter >= 100. {
             format!("@select@  {}觉醒就绪", me.d.burst_kind().name())
         } else if spectator {

@@ -10,7 +10,14 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(e.stack??e.message));
  await page.addInitScript(()=>{
     let state;window.recorded=[];Object.defineProperty(window,'mechState',{configurable:true,get(){return state},set(s){
-        state=s;if(!window.snapDuel || s.page!=='Fight')return;
+        state=s;
+        if(window.overdriveShots && s.page==='Fight' && s.overdrive>0){
+            for(const [,alt,born] of s.releases){
+                const ticks=window.overdriveShots[alt?'sub':'main'];
+                if(born>=window.overdriveShots.start && !ticks.includes(born))ticks.push(born);
+            }
+        }
+        if(!window.snapDuel || s.page!=='Fight')return;
         if(window.recorded.length>=54)return;
         window.recorded.push({tick:s.tick,cast:s.cast||null,src:document.querySelector('canvas').toDataURL('image/jpeg',.93)});
     }});
@@ -73,6 +80,19 @@ try{
     for(let k=0;k<frames.length;k++)await write(path.join(dir,String(k).padStart(3,'0')+'.jpg'),frames[k]);
     await fs.writeFile(path.join(dir,'timing.json'),JSON.stringify(frames.map(({tick,cast})=>({tick,cast}))));
     console.log('R2',i,'frames',frames.length,'beats',best.cast.beats,'first',best.cast.delay,'last',best.cast.finalAge);
+    if(i===5){
+        await wait(()=>mechState.overdrive>0 && mechState.cast?.field===3 && mechState.action==='Idle');
+        await page.evaluate(()=>{window.overdriveShots={start:mechState.tick,main:[],sub:[]}});
+        for(const [key,slot,expected] of [['Space','main',19],['KeyE','sub',45]]){
+            await page.keyboard.down(key);
+            try{
+                await page.waitForFunction(s=>window.overdriveShots[s].length>=2,slot,{timeout:5000});
+            }finally{await page.keyboard.up(key);}
+            const [a,b]=await page.evaluate(s=>window.overdriveShots[s],slot);
+            assert(Math.abs(b-a-expected)<=1,`${slot} overdrive cooldown: ${b-a} ticks`);
+        }
+        await page.evaluate(()=>{window.overdriveShots=null});
+    }
     await tap('KeyP');await wait(()=>mechState.page==='Parts');
     if(i===1 || i===2){
         await tap('KeyU');await wait(()=>mechState.page==='Fight' && mechState.ready);

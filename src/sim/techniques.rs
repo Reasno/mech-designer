@@ -865,10 +865,13 @@ mod tests {
                     for _ in 0..255 {
                         b.advance(Some(Cmd::default()));
                     }
-                    b.bots[0].cd[0] = 2.;
+                    b.bots[0].cd = [2.; 4];
                     b.advance(Some(Cmd::default()));
                     assert!(b.bots[0].overdrive > 0.);
-                    assert!((b.bots[0].cd[0] - (2. - DT)).abs() < 0.001);
+                    for (slot, remaining) in b.bots[0].cd.into_iter().enumerate() {
+                        let rate = if slot < 2 { OVERDRIVE_SHOOT_RATE } else { 1. };
+                        assert!((remaining - (2. - DT * rate)).abs() < 0.001);
+                    }
                     for _ in 0..170 {
                         b.advance(Some(Cmd::default()));
                     }
