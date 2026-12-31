@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   package:
-    name: Build, audit and play both targets
+    name: Build handheld and test browser packages
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -65,13 +65,47 @@ jobs:
           node web/weapon-test.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
+          name: handheld-and-web
+          path: |
+            dist/*.gzl
+            dist/*.gzla
+          if-no-files-found: error
+  macos:
+    name: Build and test native macOS packages
+    needs: package
+    runs-on: macos-26
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: gizlet/.github/.github/actions/version@latest
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: handheld-and-web
+          path: dist
+      - name: Build both architectures with the shared asset pack
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          export MECH_SHARED_PACK="$PWD/dist/com.reasno.mech-designer-assets-game.gzla"
+          ./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin
+          ./scripts/dev.sh package verify
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+      - name: Play the packaged game with virtual input
+        run: ./scripts/test-macos.sh aarch64-apple-darwin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
           name: gizlet-packages
           path: |
             dist/*.gzl
             dist/*.gzla
           if-no-files-found: error
   release:
-    needs: package
+    needs: macos
     if: >-
       github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))

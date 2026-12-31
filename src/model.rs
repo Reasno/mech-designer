@@ -89,6 +89,12 @@ impl Hinge {
 struct Piece {
     groups: Vec<(u8, r::Mesh)>,
 }
+impl Drop for Piece {
+    fn drop(&mut self) {
+        for (_,mesh) in self.groups.drain(..) { unsafe {r::UnloadMesh(mesh)} }
+    }
+}
+pub const STUDIO: usize = 3;
 pub(crate) unsafe fn copy_alloc<T: Copy>(v: &[T]) -> *mut T {
     let p = unsafe { r::MemAlloc(std::mem::size_of_val(v) as u32) }.cast::<T>();
     assert!(!p.is_null());
@@ -119,7 +125,7 @@ fn read_meshes(path: &Path) -> Vec<Piece> {
                 let (u, w) = (f(12), f(16));
                 // Register shell transfers across neighbouring panels and across LODs.
                 // The joint, hardware and optic tiles retain their per-face coordinates.
-                if count == 30 && u < 0.5 && w < 0.5 {
+                if count != 3 && u < 0.5 && w < 0.5 {
                     uv.extend([
                         ((f(0) + 0.38 + 0.12 * f(8)) / 0.76).clamp(0.01, 0.99) * 0.5,
                         ((1.01 - f(4)) / 1.03).clamp(0.01, 0.99) * 0.5,
@@ -172,7 +178,7 @@ fn read_meshes(path: &Path) -> Vec<Piece> {
                 mesh.vertices = copy_alloc(&vs);
                 mesh.texcoords = copy_alloc(&uv);
                 mesh.colors = copy_alloc(&cs);
-                if count == 30 {
+                if count != 3 {
                     mesh.normals = copy_alloc(&enamel_normals(&vs));
                 }
                 r::UploadMesh(&mut mesh, false)
@@ -241,20 +247,45 @@ fn enamel_shader() -> r::Shader {
             ),
         };
         let v=CString::new(format!("{header}IN vec3 vertexPosition; IN vec3 vertexNormal; IN vec2 vertexTexCoord; IN vec4 vertexColor;
-            uniform highp mat4 mvp; uniform mat4 matModel; uniform vec3 eye;
-            OUT mediump vec2 uv; OUT mediump vec4 illum;
+            uniform highp mat4 mvp; uniform mat4 matModel; uniform vec3 eye; uniform vec4 flash;
+            OUT mediump vec2 uv; OUT mediump vec4 illum; OUT mediump vec3 reflected; OUT mediump float bounce;
+            OUT mediump vec3 plate;
             void main(){{vec3 N=normalize(mat3(matModel)*vertexNormal);
-              vec3 V=normalize(eye-(matModel*vec4(vertexPosition,1.0)).xyz);
+              vec3 world=(matModel*vec4(vertexPosition,1.0)).xyz;
+              vec3 V=normalize(eye-world);
+              vec3 delta=flash.xyz-world;
+              float rr=max(dot(delta,delta),0.025);
+              bounce=flash.w*max(dot(N,delta*inversesqrt(rr)),0.0)/(1.0+1.65*rr);
               vec3 L=normalize(vec3(-0.6,0.86,0.45));
               float d=dot(N,L), r=1.0-clamp(dot(N,V),0.0,1.0);
-              illum=vec4(d,r*r, pow(max(dot(N,normalize(V+L)),0.0),18.0),vertexColor.r);
+              reflected=reflect(-V,N);plate=vertexPosition;
+              illum=vec4(d,r*r, max(dot(N,normalize(V+L)),0.0),vertexColor.r);
               uv=vertexTexCoord;gl_Position=mvp*vec4(vertexPosition,1.0);}}")).unwrap();
-        let f=CString::new(format!("{frag}IN mediump vec2 uv;IN mediump vec4 illum;uniform sampler2D texture0;uniform vec3 signal;uniform vec4 surge;
+        let f=CString::new(format!("{frag}IN mediump vec2 uv;IN mediump vec4 illum;IN mediump vec3 reflected;IN mediump float bounce;uniform sampler2D texture0;uniform vec3 signal;uniform vec4 surge;
+            IN mediump vec3 plate;uniform vec4 wear;uniform sampler2D wearMap;
             void main(){{vec3 albedo=SAMPLE(texture0,uv).rgb;float d=smoothstep(-0.23,0.42,illum.x);
             vec3 light=mix(vec3(0.46,0.57,0.65),vec3(1.03,0.99,0.93),d);
-            vec3 c=albedo*light*(0.84+0.16*illum.w)+illum.y*vec3(0.055,0.12,0.13)+illum.z*vec3(0.25,0.21,0.15);
-            c*=1.0-0.43*smoothstep(0.54,0.96,illum.y);
+            float frame=step(0.5,uv.x), hardware=step(0.5,uv.y)*(1.0-frame);
+            float satin=1.0-frame;
+            vec3 R=normalize(reflected);
+            float stripe=1.0-smoothstep(0.04,0.29+frame*0.19,abs(dot(R,vec3(0.30,0.91,-0.28))-0.44));
+            float sheen=pow(illum.z,mix(13.0,38.0,satin));
+            vec3 spec=mix(vec3(0.94,0.98,1.),mix(vec3(0.94,0.68,0.41),albedo,0.35),hardware);
+            vec3 c=albedo*light*(0.70+0.27*illum.w);
+            c+=spec*((0.035+0.13*satin+0.19*hardware)*stripe
+                     +(0.09+0.18*satin+0.18*hardware)*sheen);
+            c+=illum.y*vec3(0.075,0.11,0.13)*(0.65+hardware);
+            c+=abs(bounce)*mix(vec3(1.0,0.39,0.17),vec3(0.29,0.85,1.0),step(0.0,bounce))
+                *(0.30+0.36*satin+0.19*hardware);
             if(uv.x>0.5 && uv.y>0.5)c=mix(c,mix(albedo*1.16+vec3(0.06),signal,signal.r*0.71),0.84);
+            if(wear.w>0.01 && frame<0.5){{
+              float spread=0.10+0.64*wear.w;
+              float wound=(1.0-smoothstep(spread*0.43,spread,length(plate-wear.xyz)))*min(1.,wear.w*4.);
+              vec3 mask=SAMPLE(wearMap,fract(vec2(plate.x+0.54*plate.z,plate.y-0.31*plate.z)*1.38+0.5)).rgb;
+              c*=1.0-wound*(0.20+0.74*mask.r);
+              c=mix(c,vec3(0.17,0.17,0.16)+vec3(0.42,0.39,0.31)*(stripe+sheen),wound*mask.g);
+              c=mix(c,vec3(0.60,0.63,0.61)*(0.67+0.59*d),wound*mask.b);
+            }}
             float rim=smoothstep(0.24,0.89,illum.y);
             if(surge.a>0.0){{
               c=mix(c,c*0.44+surge.rgb*(0.75+0.34*d),surge.a*(0.44+0.46*rim));
@@ -309,11 +340,15 @@ fn scene_shader() -> r::Shader {
 pub struct Models {
     pub skies: [r::Texture2D; 3],
     pub scenery: [crate::duel_stage::Set; 3],
+    covers: [[crate::duel_stage::Set;3];3],
     pub ink_fx: r::Texture2D,
     pub glow: r::Texture2D,
     lacquer: r::Shader,
     eye_loc: i32,
     signal_loc: i32,
+    flash_loc: i32,
+    wear_loc: i32,
+    wear_map: r::Texture2D,
     surge_loc: i32,
     in_battle: bool,
     floor: r::Mesh,
@@ -321,6 +356,7 @@ pub struct Models {
     pub scene_shader: r::Shader,
     pub backdrop: r::Texture2D,
     parts: Vec<Vec<Piece>>,
+    studio: [Option<(u8,Piece)>; 5],
     arenas: Vec<Piece>,
     root: PathBuf,
     mech_mats: Vec<Option<r::Material>>,
@@ -357,6 +393,11 @@ impl Models {
         }
         let mut mech_mats = vec![None; LIVERIES.len()];
         let lacquer = enamel_shader();
+        let wear_map=texture(&root.join("textures/armor-wear.png"));
+        unsafe {
+            *lacquer.locs.add(r::ShaderLocationIndex::SHADER_LOC_MAP_METALNESS as usize)=r::GetShaderLocation(lacquer,c"wearMap".as_ptr());
+            r::SetMaterialTexture(&mut base_mat,r::MaterialMapIndex::MATERIAL_MAP_METALNESS as i32,wear_map);
+        }
         let mut prints = vec![];
         for i in 0..3 {
             let t = texture(&root.join(format!("textures/field-{i}.png")));
@@ -379,6 +420,9 @@ impl Models {
         Self {
             eye_loc: unsafe { r::GetShaderLocation(lacquer, c"eye".as_ptr()) },
             signal_loc: unsafe { r::GetShaderLocation(lacquer, c"signal".as_ptr()) },
+            flash_loc: unsafe { r::GetShaderLocation(lacquer, c"flash".as_ptr()) },
+            wear_loc: unsafe { r::GetShaderLocation(lacquer,c"wear".as_ptr()) },
+            wear_map,
             surge_loc: unsafe { r::GetShaderLocation(lacquer, c"surge".as_ptr()) },
             lacquer,
             in_battle: false,
@@ -388,11 +432,13 @@ impl Models {
                 texture(&root.join(format!("textures/league-sky-{i}.png")))
             }),
             scenery: std::array::from_fn(|i| crate::duel_stage::scenery(i, scene_shader)),
+            covers: std::array::from_fn(|i|std::array::from_fn(|stage|crate::duel_stage::breakwater(i,stage,scene_shader))),
             ink_fx: texture(&root.join("textures/duel-ink.png")),
             glow: texture(&root.join("textures/enamel-glow.png")),
             scene_shader,
             backdrop: texture(&root.join("textures/atelier-mat.png")),
             parts: lod,
+            studio: std::array::from_fn(|_|None),
             arenas: read_meshes(&root.join("models/arenas.bin")),
             root: root.to_path_buf(),
             mech_mats,
@@ -409,7 +455,8 @@ impl Models {
             let mut m = unsafe { r::LoadMaterialDefault() };
             m.shader = self.scene_shader;
             unsafe {
-                r::SetMaterialTexture(&mut m, r::MaterialMapIndex::MATERIAL_MAP_ALBEDO as i32, t)
+                r::SetMaterialTexture(&mut m, r::MaterialMapIndex::MATERIAL_MAP_ALBEDO as i32, t);
+                r::SetMaterialTexture(&mut m, r::MaterialMapIndex::MATERIAL_MAP_METALNESS as i32,self.wear_map)
             }
             self._textures.push(t);
             self.mech_mats[i] = Some(m);
@@ -432,6 +479,23 @@ impl Models {
             self.vertices += m.vertexCount as u32
         }
     }
+    pub fn draw_covers(&mut self,map:usize,cover:mech_designer::arena::Cover,tick:u32,alpha:f32) {
+        for (i,a) in mech_designer::arena::CRATES[map].iter().enumerate() {
+            let stage=if cover.hp[i]==0 {2} else if cover.hp[i]<=80 {1} else {0};
+            let mesh=&self.covers[map][stage];
+            mesh.draw_at(a[0],0.,a[1]);self.draws+=1;self.vertices+=mesh.submitted_vertices();
+            if stage!=2 {continue}
+            let age=(tick.saturating_sub(cover.broken_at[i]) as f32+alpha)/60.;
+            if age>=0.72 {continue}
+            for j in 0..9 {
+                let phase=j as f32*2.40+i as f32;
+                let y=(a[4]*(0.4+0.08*(j%5) as f32)+1.8*age-7.*age*age).max(0.025);
+                let scale=(1.-age/0.72)*0.17;
+                unsafe {r::DrawCube(v(a[0]+phase.cos()*(0.3+age*1.35),y,a[1]+phase.sin()*(0.22+age)),
+                    scale*1.7,scale*0.52,scale,color(if j%3==0{0xd7ac72}else{0x627573}));}
+            }
+        }
+    }
     pub fn battle_light(&mut self, eye: Option<r::Vector3>) {
         self.in_battle = eye.is_some();
         if let Some(e) = eye {
@@ -445,13 +509,17 @@ impl Models {
             }
         }
     }
-    pub fn optics(&self, enemy: bool, surge: [f32; 4]) {
+    pub fn optics(&self, enemy: bool, surge: [f32; 4], flash: [f32; 4], bot: Option<&mech_designer::sim::Bot>) {
         let c = if enemy {
             [1.0f32, 0.33, 0.22]
         } else {
             [0., 0., 0.]
         };
         unsafe {
+            let wear=bot.map_or([0.;4],|b| [b.scar[0],b.scar[1],b.scar[2],1.-b.hp.max(0) as f32/b.max as f32]);
+            r::SetShaderValue(self.lacquer,self.wear_loc,wear.as_ptr().cast(),r::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32);
+            r::SetShaderValue(self.lacquer, self.flash_loc, flash.as_ptr().cast(),
+                r::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32);
             r::SetShaderValue(
                 self.lacquer,
                 self.signal_loc,
@@ -468,6 +536,7 @@ impl Models {
     }
     #[allow(clippy::too_many_arguments)]
     pub fn mech(&mut self, d: &Design, x: f32, y: f32, z: f32, yaw: f32, pose: Pose, lod: usize) {
+        let showroom = lod == STUDIO;
         let lod = lod.min(self.parts.len() - 1);
         let mut material = self.mech_material(d.livery);
         if self.in_battle {
@@ -507,7 +576,19 @@ impl Models {
         }
         let chassis = lower(feet);
         for (s, n) in d.visual_parts().iter().enumerate() {
-            for (g, m) in &self.parts[lod][s * 6 + *n as usize].groups {
+            let piece = if showroom {
+                if self.studio[s].as_ref().map(|(id,_)|id) != Some(n) {
+                    self.studio[s] = None;
+                    let path=self.root.join(format!("models/studio-{s}-{n}.bin"));
+                    let piece=read_meshes(&path).pop().expect("workshop mesh");
+                    self.studio[s]=Some((*n,piece));
+                }
+                &self.studio[s].as_ref().unwrap().1
+            } else {
+                self.studio[s] = None;
+                &self.parts[lod][s*6+*n as usize]
+            };
+            for (g, m) in &piece.groups {
                 unsafe {
                     r::DrawMesh(
                         *m,

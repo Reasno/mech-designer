@@ -95,8 +95,8 @@ pub(super) fn camera(b: &Battle, shot: &Finish) -> r::Camera3D {
         for angle in [-0.96, 0.86, -1.75, 1.90, std::f32::consts::PI] {
             if [0., 0.25, 0.5, 0.75, 1.]
                 .into_iter()
-                .all(|t| arena::clear(b.map, look, placement(angle, rise, t)))
-                && arena::clear(b.map, look, placement(angle, rise, motion))
+                .all(|t| arena::clear(b.cover.layout(b.map), look, placement(angle, rise, t)))
+                && arena::clear(b.cover.layout(b.map), look, placement(angle, rise, motion))
             {
                 camera = Some(placement(angle, rise, motion));
                 break;
@@ -111,7 +111,7 @@ pub(super) fn camera(b: &Battle, shot: &Finish) -> r::Camera3D {
 }
 
 pub(super) fn height(b: &Battle, bot: &Bot, shot: &Finish) -> f32 {
-    let floor = arena::floor(b.map, bot.x, bot.z, bot.y);
+    let floor = arena::floor(b.cover.layout(b.map), bot.x, bot.z, bot.y);
     bot.y + (floor - bot.y) * ease(shot.pose_ticks() / 21.)
 }
 

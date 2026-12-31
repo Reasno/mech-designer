@@ -68,6 +68,25 @@ fn random_uses_whole_catalog() {
     assert!(seen.iter().all(|x| *x))
 }
 #[test]
+fn workshop_models_fit_twenty_thousand_triangles_in_any_assembly() {
+    let mut parts=vec![vec![0;6];5];
+    for (s,row) in parts.iter_mut().enumerate(){for (i,triangles) in row.iter_mut().enumerate(){
+        let b=std::fs::read(format!("assets/models/studio-{s}-{i}.bin")).unwrap();
+        assert_eq!(&b[..8],b"MDK1\x01\0\0\0");
+        let mut p=9;
+        for _ in 0..b[8] {
+            assert!(b[p]<12);
+            let n=u32::from_le_bytes(b[p+1..p+5].try_into().unwrap()) as usize;
+            assert_eq!(n%3,0);*triangles+=n/3;p+=5+n*21;
+        }
+        assert_eq!(p,b.len());assert!(*triangles>0);
+    }}
+    for id in 0..7776 {
+        let total:usize=Design::from_code(id).visual_parts().iter().enumerate().map(|(s,&i)|parts[s][i as usize]).sum();
+        assert!((18000..=22000).contains(&total),"{id}: {total}");
+    }
+}
+#[test]
 fn garage_transactions_and_legacy_saves() {
     let mut g = Garage::default();
     let d = Design::default();

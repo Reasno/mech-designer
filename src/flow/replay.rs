@@ -12,6 +12,7 @@ pub struct Replay {
 
 #[derive(Default)]
 pub struct ReplayFrame {
+    pub cover: crate::arena::Cover,
     pub tick: u32,
     pub bots: Vec<Bot>,
     pub shots: Vec<Shot>,
@@ -75,6 +76,7 @@ impl Replay {
             ReplayFrame::default()
         };
         frame.tick = b.tick;
+        frame.cover = b.cover;
         frame.bots.clone_from(&b.bots);
         frame.shots.clone_from(&b.shots);
         frame.releases.clone_from(&b.releases);

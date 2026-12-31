@@ -157,7 +157,7 @@ impl Tutorial {
         let me = &b.bots[0];
         let (x, y, z, vy, fuel, target, aim) =
             (me.x, me.y, me.z, me.vy, me.fuel, me.target, me.aim_gen);
-        let grounded = vy <= 0. && y <= arena::floor(b.map, x, z, y) + 0.025;
+        let grounded = vy <= 0. && y <= arena::floor(b.cover.layout(b.map), x, z, y) + 0.025;
         b.advance(Some(c));
         let me = &b.bots[0];
         let moved = (me.x - x).hypot(me.z - z);

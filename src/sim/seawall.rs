@@ -233,7 +233,7 @@ impl Battle {
                         && d <= SHOVE.reach
                         && (d < 0.01 || x * fx + z * fz >= 0.72 * d)
                         && (b.y - a.y).abs() < 0.86
-                        && arena::clear(self.map, a.pos(), b.pos()))
+                        && arena::clear(self.cover.layout(self.map), a.pos(), b.pos()))
                     .then_some((j, d))
                 })
                 .min_by(|a, b| a.1.total_cmp(&b.1));

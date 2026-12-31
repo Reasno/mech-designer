@@ -1,6 +1,6 @@
 id = "com.reasno.mech-designer"
 name = "Mech Designer"
-version = "0.3.1"
+version = "0.4.0"
 kind = "app"
 category = "game"
 subcategories = ["action","simulation"]
@@ -66,4 +66,14 @@ assets=["game"]
 target="wasm32-unknown-emscripten"
 tier="full"
 entry="index.html"
+assets=["game"]
+[[packages]]
+target="aarch64-apple-darwin"
+tier="full"
+entry="bin/mech-designer"
+assets=["game"]
+[[packages]]
+target="x86_64-apple-darwin"
+tier="full"
+entry="bin/mech-designer"
 assets=["game"]

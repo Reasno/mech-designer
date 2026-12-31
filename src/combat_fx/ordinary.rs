@@ -176,6 +176,13 @@ impl Brush {
             let w = thick * (0.13 + 0.87 * k);
             self.ribbon(a, b, w, w + thick / length as f32, c, 0.17 + k * 0.60);
             self.ribbon(a, b, w * 0.26, w * 0.35, 0xfff7e5, 0.42 + k * 0.57);
+            // Cooling wake breaks into luminous flecks behind the hot core.
+            if j >= 2 && j % 2 == 0 && s.kind != 3 {
+                let twist = angle + j as f32 * 1.9;
+                let offset = add(mul(side,twist.cos()*thick),mul(up,twist.sin()*thick));
+                let at = add(a, mul(offset, 2.0-k));
+                self.ribbon(at, add(mix(a,b,0.55),offset), w*0.38, w*0.08, c, k*0.70);
+            }
             if s.kind == 3 {
                 for sign in [-1., 1.] {
                     let off = mul(side, sign * thick * 1.4);

@@ -25,6 +25,54 @@ fn run(b: &mut Battle, cmd: Cmd, n: usize) {
     }
 }
 #[test]
+fn first_paid_hit_marks_armor_in_body_space_and_respawn_clears_the_mark() {
+    let mut b=rig([2,2,0,0,0],false);
+    let fresh=b.bots[1].scar;
+    b.bots[1].shield=90.;
+    b.hit(0,1,30.,1);
+    assert_eq!(b.bots[1].scar,fresh);
+    b.bots[1].shield=0.;
+    b.bots[0].x=2.; b.bots[0].z=b.bots[1].z;
+    b.hit(0,1,100.,2);
+    let mark=b.bots[1].scar;
+    assert_ne!(mark,fresh);
+    b.bots[1].yaw+=1.2;
+    b.hit(0,1,40.,3);
+    assert_eq!(b.bots[1].scar,mark);
+    b.bots[1].dead=DT; b.bots[1].respawn_hp=b.bots[1].max;
+    b.revive(1); assert_eq!(b.bots[1].scar,fresh);
+}
+#[test]
+fn destroyed_cover_opens_fire_and_walking_for_that_match_only() {
+    for map in 0..3 {
+        let mut b=rig([2,2,1,3,0],false);b.map=map;
+        let a=arena::CRATES[map][0];
+        for (i,bot) in b.bots.iter_mut().enumerate(){
+            bot.x=a[0];bot.z=a[1]+if i==0 {-2.6}else{2.6};bot.yaw=0.;
+        }
+        let hp=b.bots[1].hp;
+        for n in 0..3{
+            b.fire(0,false);run(&mut b,Cmd::default(),25);
+            assert_eq!(b.bots[1].hp,hp);
+            assert_eq!(b.cover.hp[0],(120_i32-58*(n+1)).max(0) as u16);
+        }
+        assert!(arena::walk_clear(b.cover.layout(map),[a[0],a[1]-1.2],[a[0],a[1]+1.2],0.));
+        assert!(!arena::walk_clear(arena::Cover::default().layout(map),[a[0],a[1]-1.2],[a[0],a[1]+1.2],0.));
+        b.fire(0,false);run(&mut b,Cmd::default(),24);assert!(b.bots[1].hp<hp);
+    }
+}
+#[test]
+fn melee_and_charged_beam_can_break_an_obstructing_panel() {
+    let mut b=rig([2,2,1,0,2],false);
+    let a=arena::CRATES[0][0];
+    b.bots[0].x=a[0];b.bots[0].z=a[1]-1.45;b.bots[0].yaw=0.;
+    b.bots[1].x=a[0];b.bots[1].z=a[1]+2.8;
+    b.advance(Some(Cmd{melee:true,..Default::default()}));run(&mut b,Cmd::default(),30);
+    assert!(b.cover.hp[0]>0 && b.cover.hp[0]<arena::COVER_HP);
+    let hp=b.bots[1].hp;b.special(0);run(&mut b,Cmd::default(),80);
+    assert_eq!(b.cover.hp[0],0);assert_eq!(b.bots[1].hp,hp);
+}
+#[test]
 fn core_signature_is_available_without_a_wingman() {
     for duo in [false, true] {
         let mut b = rig([0, 2, 0, 0, 0], duo);

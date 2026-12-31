@@ -19,6 +19,10 @@ def matset(atlas):
         m=bpy.data.materials.new('Plastic.'+str(k));m.diffuse_color=(*c,1);m.use_nodes=True
         bs=m.node_tree.nodes.get('Principled BSDF');bs.inputs['Base Color'].default_value=(*((.77,.79,.8) if not PAINT else c),1)
         bs.inputs['Roughness'].default_value=.38
+        if PAINT and atlas=='mechs':
+            m.name=['Baked enamel','Graphite joint','Brushed copper','Optical window'][k]
+            bs.inputs['Metallic'].default_value=[.36,.44,.84,.08][k]
+            bs.inputs['Roughness'].default_value=[.30,.54,.25,.17][k]
         if PAINT:
             im=bpy.data.images.load(str(assets/'textures'/(atlas+'.png')),check_existing=True)
             tex=m.node_tree.nodes.new('ShaderNodeTexImage');tex.image=im;m.node_tree.links.new(tex.outputs['Color'],bs.inputs['Base Color'])
@@ -303,6 +307,9 @@ def ring_lod(original, level):
     if not closed:faces.extend([tuple(reversed(range(stride))),tuple(range(count*stride,(count+1)*stride))])
     return proxy_mesh(original,points,faces)
 
+if sys.argv[-1]=='studio':
+    exec(compile((R/'scripts/studio-models.py').read_text(),'studio-models.py','exec'))
+    sys.exit(0)
 if sys.argv[-1]=='lod':
     bpy.ops.wm.open_mainfile(filepath=str(root/'mechs.blend'))
     for level,ratio in [(1,.55),(2,.24)]:

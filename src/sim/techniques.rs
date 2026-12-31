@@ -183,16 +183,16 @@ impl Battle {
         };
         let mut end = q;
         if k == 2 {
-            end = beam_end(self.map, p, q, radius, yaw);
+            end = beam_end(self.cover.layout(self.map), p, q, radius, yaw);
         } else if k == 3 {
             end = forward(p, q, (radius / d).min(1.));
-            end[1] = arena::floor(self.map, end[0], end[2], end[1]) + 0.07;
+            end[1] = arena::floor(self.cover.layout(self.map), end[0], end[2], end[1]) + 0.07;
             // Anchor cannot be deployed through cover. Trace back to a visible footprint.
             let target=end;
             for step in (0..=60).rev() {
                 let spot=forward(p,target,step as f32/60.);
-                end=[spot[0],arena::floor(self.map,spot[0],spot[2],spot[1])+0.07,spot[2]];
-                if arena::clear(self.map,p,[end[0],end[1]+0.5,end[2]]) {break;}
+                end=[spot[0],arena::floor(self.cover.layout(self.map),spot[0],spot[2],spot[1])+0.07,spot[2]];
+                if arena::clear(self.cover.layout(self.map),p,[end[0],end[1]+0.5,end[2]]) {break;}
             }
         }
         self.casts.push(Cast {
@@ -211,8 +211,8 @@ impl Battle {
             charge_ticks: 0,
             tracking: k == 2 && b.skill_held,
             channel: k==1 && b.skill_held,
-            ground:[p[0],arena::floor(self.map,p[0],p[2],b.y)+0.06,p[2]],
-            field_clear:k!=3 || arena::clear(self.map,p,[end[0],end[1]+0.5,end[2]]),
+            ground:[p[0],arena::floor(self.cover.layout(self.map),p[0],p[2],b.y)+0.06,p[2]],
+            field_clear:k!=3 || arena::clear(self.cover.layout(self.map),p,[end[0],end[1]+0.5,end[2]]),
         });
         let b = &mut self.bots[i];
         b.cd[3] = spec.n("cooldown");
@@ -226,7 +226,7 @@ impl Battle {
     }
     pub(super) fn field_bonus(&self,i:usize)->f32 {
         let b=&self.bots[i];
-        if self.casts.iter().any(|c|c.kind==5 && c.team==b.team && c.age(self.tick)<c.final_age()+c.linger() && c.covers(self.map,b)) {1.25} else {1.}
+        if self.casts.iter().any(|c|c.kind==5 && c.team==b.team && c.age(self.tick)<c.final_age()+c.linger() && c.covers(self.cover.layout(self.map),b)) {1.25} else {1.}
     }
     pub(super) fn advance_casts(&mut self) {
         let mut n = 0;
@@ -259,12 +259,12 @@ impl Battle {
                     // Lead ordinary lateral movement across the pilot flash. A dodge
                     // or change of direction after lock still evades the main beam.
                     let lead = Cast::offsets(2)[1] as f32 * DT;
-                    if arena::clear(self.map, c.source, aim) {
-                        (aim[0], aim[2]) = arena::move_axis(self.map, target.x, target.y, target.z,
+                    if arena::clear(self.cover.layout(self.map), c.source, aim) {
+                        (aim[0], aim[2]) = arena::move_axis(self.cover.layout(self.map), target.x, target.y, target.z,
                             (target.vx * lead).clamp(-0.9,0.9), (target.vz * lead).clamp(-0.9,0.9));
                     }
                     c.yaw = (aim[0]-c.source[0]).atan2(aim[2]-c.source[2]);
-                    c.end = beam_end(self.map, c.source, aim, c.radius, c.yaw);
+                    c.end = beam_end(self.cover.layout(self.map), c.source, aim, c.radius, c.yaw);
                 }
                 c.tracking = caster.skill_held;
                 self.casts[n] = c;
@@ -315,7 +315,7 @@ impl Battle {
             let field=self.casts[n];
             if field.kind==3 && field.complete() {
                 for bot in &mut self.bots {
-                    if bot.alive() && bot.team!=field.team && field.covers(self.map,bot) {bot.apply_slow(2.*DT,0.4);}
+                    if bot.alive() && bot.team!=field.team && field.covers(self.cover.layout(self.map),bot) {bot.apply_slow(2.*DT,0.4);}
                 }
             }
             n += 1
@@ -335,7 +335,7 @@ impl Battle {
                         && (dist < 0.02 || (x * c.yaw.sin() + z * c.yaw.cos()) / dist >= 0.32)
                 };
                 if c.kind == 0 && beat == 0 {
-                    let map = self.map;
+                    let map = self.cover.layout(self.map);
                     let bots = &self.bots;
                     self.shots.retain(|s| {
                         !(bots[s.owner].team != c.team && fan(s.p) && arena::clear(map, p, s.p))
@@ -346,6 +346,7 @@ impl Battle {
                 if beat==0 {return;}
                 let power=power*(1.+0.80*c.charge_ticks as f32/42.);
                 let axis: [f32; 3] = std::array::from_fn(|k| c.end[k] - p[k]);
+                let cover_before=self.cover;
                 for j in 0..self.bots.len() {
                     let b = &self.bots[j];
                     if !b.alive() || b.team == c.team {
@@ -353,21 +354,21 @@ impl Battle {
                     }
                     let q = b.pos();
                     let hit = match c.kind {
-                        0 => fan(q) && arena::clear(self.map, p, q),
+                        0 => fan(q) && arena::clear(self.cover.layout(self.map), p, q),
                         2 => {
                             let len = gap(p, c.end);
                             let t = (0..3).map(|k| (q[k] - p[k]) * axis[k]).sum::<f32>()
                                 / (len * len).max(0.0001);
                             (0.0..=1.0).contains(&t)
                                 && gap(q, forward(p, c.end, t)) < if beat == 0 { 0.33 } else { 0.5 }
-                                && arena::clear(self.map, p, q)
+                                && arena::clear(self.cover.layout(self.map), p, q)
                         }
                         _ => {
                             (q[0] - c.end[0]).hypot(q[2] - c.end[2]) <= if beat == 0 { 1.45 } else { 2.0 }
                                 && q[1] >= c.end[1] - 0.1
                                 && q[1] - c.end[1] <= 1.8
-                                && arena::clear(self.map, [c.end[0], c.end[1] + 0.5, c.end[2]], q)
-                                && arena::clear(self.map, p, [c.end[0], c.end[1] + 0.5, c.end[2]])
+                                && arena::clear(self.cover.layout(self.map), [c.end[0], c.end[1] + 0.5, c.end[2]], q)
+                                && arena::clear(self.cover.layout(self.map), p, [c.end[0], c.end[1] + 0.5, c.end[2]])
                         }
                     };
                     if hit {
@@ -378,6 +379,17 @@ impl Battle {
                             self.launch(c.owner,j);
                         }
                     }
+                }
+                for (id,a) in arena::CRATES[self.map].iter().enumerate() {
+                    let center=[a[0],a[4]*0.52,a[1]];
+                    let hit=match c.kind {
+                        2=>cover_before.at(self.map,c.end,0.09)==Some(id),
+                        0=>fan(center) && cover_before.first_on_ray(self.map,p,center)==Some(id),
+                        3=>gap(center,c.end)<2.1 && arena::clear(self.map,c.source,c.end)
+                            && cover_before.first_on_ray(self.map,[c.end[0],c.end[1]+0.4,c.end[2]],center)==Some(id),
+                        _=>false
+                    };
+                    if hit {self.cover.strike(id,power,self.tick);}
                 }
             }
             1 => {
@@ -392,7 +404,7 @@ impl Battle {
                         && b.alive()
                         && (beat != 0 || i == c.owner)
                         && gap(p, b.pos()) <= c.radius
-                        && arena::clear(self.map, p, b.pos())
+                        && arena::clear(self.cover.layout(self.map), p, b.pos())
                     {
                         b.shield = if i == c.owner {
                             (b.shield + power * 0.5).min(power)
@@ -428,10 +440,10 @@ impl Battle {
             p[1] + side.abs() * 0.13,
             p[2] - cast.yaw.sin() * side * 0.30,
         ];
-        let start = if arena::clear(self.map, p, offset) { offset } else { p };
-        let home = arena::clear(self.map, start, q);
+        let start = if arena::clear(self.cover.layout(self.map), p, offset) { offset } else { p };
+        let home = arena::clear(self.cover.layout(self.map), start, q);
         let predicted = falcon_aim(start, target);
-        let aim = if home && arena::clear(self.map, start, predicted) { predicted } else { q };
+        let aim = if home && arena::clear(self.cover.layout(self.map), start, predicted) { predicted } else { q };
         let [x, y, z] = std::array::from_fn(|k| aim[k] - start[k]);
         let yaw = x.atan2(z) + side * 0.08;
         let pitch = y.atan2(x.hypot(z));

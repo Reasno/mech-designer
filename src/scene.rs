@@ -20,6 +20,36 @@ fn point(cam: r::Camera3D, p: r::Vector3) -> (i32, i32) {
     let q = unsafe { r::GetWorldToScreen(p, cam) };
     (q.x as i32, q.y as i32)
 }
+
+/// One local light per mech, sampled from the same flight and muzzle events
+/// as the trails. An intervening wall also blocks the reflection.
+fn projectile_light(
+    map: usize, center: [f32; 3], shots: &[mech_designer::sim::Shot],
+    releases: &[mech_designer::sim::Release], bots: &[mech_designer::sim::Bot],
+    tick: u32, alpha: f32,
+) -> [f32; 4] {
+    let mut result = [0.; 4];
+    let mut strongest = 0.;
+    let mut consider = |p: [f32; 3], strength: f32, owner: usize| {
+        let gap2: f32 = (0..3).map(|k| (p[k]-center[k]).powi(2)).sum();
+        let fade = (1.-gap2/6.25).max(0.);
+        let score = strength*fade/(1.+gap2);
+        if score > strongest && arena::clear(map,center,p) {
+            strongest = score;
+            result = [p[0],p[1],p[2], if bots[owner].team == 0 { 1. } else { -1. } * strength * fade];
+        }
+    };
+    for e in releases {
+        let age = tick.saturating_sub(e.born) as f32+alpha;
+        if age < 8. { consider(e.p, (1.-age/8.) * 1.15, e.owner); }
+    }
+    for s in shots.iter().filter(|s| s.wait <= 0.) {
+        let (from,to) = (s.path.back(1),s.path.back(0));
+        let p = std::array::from_fn(|i| from[i]+(to[i]-from[i])*alpha);
+        consider(p, if s.alt { 0.96 } else { 0.72 }, s.owner);
+    }
+    result
+}
 fn technique_preview(b: &Battle, m: &mut Models) {
     let w = unsafe { r::GetScreenWidth() } as f32;
     let h = unsafe { r::GetScreenHeight() } as f32;
@@ -60,7 +90,7 @@ fn technique_preview(b: &Battle, m: &mut Models) {
         } else {
             Pose::default()
         };
-        m.optics(u.team != 0, [0.; 4]);
+        m.optics(u.team != 0, [0.; 4], [0.; 4], Some(u));
         m.mech(
             &u.d,
             u.x,
@@ -203,7 +233,7 @@ pub fn draw(
         };
         let (sx, sz, stage_scale) = if workbench { (0., 0., 0.78) } else { (0.55, -0.34, 1.) };
         m.battle_light(Some(cam.position));
-        m.optics(false, [0.; 4]);
+        m.optics(false, [0.; 4], [0.; 4], None);
         unsafe {
             let w = r::GetScreenWidth() as f32;
             let h = r::GetScreenHeight() as f32;
@@ -267,7 +297,8 @@ pub fn draw(
         }
         crate::duel_stage::contact(sx, 0., sz, 0.);
         let yaw = if workbench { bench_turn - 0.12 } else { g.turn + 0.42 };
-        m.mech(&d, sx, 0.013, sz, yaw, Pose::default(), 0);
+        m.mech(&d, sx, 0.013, sz, yaw, Pose::default(),
+            if workbench || g.page==Page::Paint { crate::model::STUDIO } else { 0 });
         unsafe {
             r::EndShaderMode();
             r::EndMode3D()
@@ -345,7 +376,7 @@ pub fn draw(
             base.y + (desired.y - base.y) * f,
             base.z + (desired.z - base.z) * f,
         );
-        if arena::solid(b.map, p.x, p.y, p.z, 0.12) {
+        if arena::solid(b.cover.layout(b.map), p.x, p.y, p.z, 0.12) {
             let f = (n - 1).max(1) as f32 / 16.;
             cp = v(
                 base.x + (desired.x - base.x) * f,
@@ -356,7 +387,7 @@ pub fn draw(
         }
     }
     let cam = if let Some((moment, frame, fraction)) = replay {
-        finish::replay_camera(b.map, g.finish.as_ref().unwrap(), frame, fraction, moment)
+        finish::replay_camera(frame.cover.layout(b.map), g.finish.as_ref().unwrap(), frame, fraction, moment)
     } else {
         g.finish.as_ref().map_or_else(|| cam(cp, look, 52.), |shot| finish::camera(b, shot))
     };
@@ -373,6 +404,8 @@ pub fn draw(
         )
     };
     m.arena(b.map);
+    let (cover,tick,blend)=replay.map_or((b.cover,b.tick,alpha),|(_,f,t)|(f.cover,f.tick,t));
+    m.draw_covers(b.map,cover,tick,blend);
     m.scenery[b.map].draw();
     m.draws += 1;
     m.vertices += m.scenery[b.map].submitted_vertices();
@@ -382,14 +415,16 @@ pub fn draw(
         for (i, u) in frame.bots.iter().enumerate() {
             if !u.alive() && i != victim { continue; }
             let [x, y, z] = frame.position(i, fraction);
-            let floor = arena::floor(b.map, x, z, y);
+            let floor = arena::floor(frame.cover.layout(b.map), x, z, y);
             crate::duel_stage::contact(x, floor, z, y - floor);
             let pose = if i == victim && moment.offset >= 0. {
                 finish::down(moment.offset)
             } else {
                 battle_pose(u, i, &frame.casts, frame.tick, floor, fraction)
             };
-            m.optics(u.team != b.bots[owner].team, crate::combat_fx::awakening::armor(u, fraction));
+            let flash = projectile_light(frame.cover.layout(b.map), [x,y+0.62,z], &frame.shots, &frame.releases,
+                &frame.bots, frame.tick, fraction);
+            m.optics(u.team != b.bots[owner].team, crate::combat_fx::awakening::armor(u, fraction), flash, Some(u));
             m.mech(&u.d, x, y, z, u.yaw, pose, usize::from(i != owner && i != victim));
         }
         let (fx_frame, fx_alpha) = if (-1. ..0.).contains(&moment.offset) {
@@ -402,10 +437,10 @@ pub fn draw(
     } else if let Some(shot) = &g.finish {
         let u = &b.bots[shot.hero];
         let y = finish::height(b, u, shot);
-        let floor = arena::floor(b.map, u.x, u.z, y);
+        let floor = arena::floor(b.cover.layout(b.map), u.x, u.z, y);
         crate::duel_stage::contact(u.x, floor, u.z, y - floor);
         let pose = finish::pose(b, u, shot);
-        m.optics(u.team != a.team, [0.; 4]);
+        m.optics(u.team != a.team, [0.; 4], [0.; 4], Some(u));
         m.mech(&u.d, u.x, y, u.z, u.yaw, pose, 0);
     } else {
         for (i, u) in b.bots.iter().enumerate() {
@@ -418,7 +453,7 @@ pub fn draw(
             let col = if b.last_standing { crate::ui::LAST_STANDING_COLORS[i] }
                 else if u.team == 0 { 0x40cbbf } else { 0xfa795e };
             let dist = (x - cp.x).hypot(z - cp.z);
-            let floor = arena::floor(b.map, x, z, y);
+            let floor = arena::floor(b.cover.layout(b.map), x, z, y);
             crate::duel_stage::contact(x, floor, z, y - floor);
             unsafe {
                 if b.last_standing || u.team == 0 {
@@ -445,7 +480,9 @@ pub fn draw(
                 0
             };
             let pose = battle_pose(u, i, &b.casts, b.tick, floor, alpha);
-            m.optics(u.team != a.team, crate::combat_fx::awakening::armor(u, alpha));
+            let flash = projectile_light(b.cover.layout(b.map), [x,y+0.62,z], &b.shots, &b.releases,
+                &b.bots, b.tick, alpha);
+            m.optics(u.team != a.team, crate::combat_fx::awakening::armor(u, alpha), flash, Some(u));
             m.mech(&u.d, x, y, z, u.yaw, pose, lod);
             if i == a.target {
                 unsafe { r::DrawCircle3D(v(x, y + 1.20, z), 0.095, v(1., 0., 0.), 90., color(col)) }
@@ -462,7 +499,7 @@ pub fn draw(
         let w = unsafe { r::GetScreenWidth() };
         let h = unsafe { r::GetScreenHeight() };
         let (x, y) = point(cam, v(tx, mix(target.old[1], target.y) + 0.64, tz));
-        let seen = arena::clear(b.map, a.pos(), target.pos());
+        let seen = arena::clear(b.cover.layout(b.map), a.pos(), target.pos());
         let inrange = (a.x - target.x).hypot(a.z - target.z) < a.d.p(3).n("range");
         let col = if !seen {
             0xa6b0aa

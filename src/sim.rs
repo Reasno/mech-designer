@@ -170,6 +170,8 @@ pub struct Bot {
     pub yaw: f32,
     pub target: usize,
     pub hp: i32,
+    /// Local-space location of the first exposed-metal patch on this life.
+    pub scar: [f32;3],
     pub max: i32,
     pub fuel: f32,
     pub vy: f32,
@@ -252,6 +254,7 @@ impl Bot {
             yaw: if t == 0 { 0. } else { std::f32::consts::PI },
             target,
             hp: max,
+            scar: [0.,0.70,0.12],
             max,
             fuel,
             vy: 0.,
@@ -525,6 +528,20 @@ impl FlightPath {
     pub fn back(&self, n: usize) -> [f32; 3] {
         self.samples[(self.head + 10 - n.min(self.len - 1)) % 10]
     }
+    /// The closest point must lie inside a newly traversed segment. Lingering
+    /// or receding projectiles must not retrigger the passing sound.
+    pub fn passed_near(&self, ear: [f32; 3], recent: usize) -> bool {
+        (1..=recent.min(self.len-1)).any(|i| {
+            let a = self.back(i);
+            let b = self.back(i-1);
+            let d = [b[0]-a[0],b[1]-a[1],b[2]-a[2]];
+            let len2 = d.iter().map(|x| x*x).sum::<f32>();
+            if len2 < 1e-6 { return false; }
+            let t = (0..3).map(|j| (ear[j]-a[j])*d[j]).sum::<f32>() / len2;
+            (0.0..1.0).contains(&t) &&
+                (0..3).map(|j| (a[j]+t*d[j]-ear[j]).powi(2)).sum::<f32>() < 2.4*2.4
+        })
+    }
     fn push(&mut self, p: [f32; 3]) {
         self.head = (self.head + 1) % 10;
         self.samples[self.head] = p;
@@ -613,6 +630,7 @@ pub fn restore(max: i32, bank: i32, cost: i32) -> i32 {
     (max * bank.clamp(0, cost) + cost - 1) / cost
 }
 pub struct Battle {
+    pub cover: arena::Cover,
     pub drill: bool,
     pub shield_drill: bool,
     /// 教学/训练：敌方机体静止、不受伤，战斗不结算、不限时。
@@ -754,6 +772,7 @@ impl Battle {
     fn with_bots(map: usize, bots: Vec<Bot>, seed: u64) -> Self {
         Self {
             map,
+            cover: arena::Cover::default(),
             drill: false,
             shield_drill: false,
             training: false,
@@ -792,23 +811,21 @@ impl Battle {
             % 211) as u32;
         let clock = self.tick + i as u32 * 41 + phase;
         let (x, z) = {
-            let (tx, tz) = {
-                let t = &self.bots[target_idx];
-                (t.x, t.z)
-            };
+            let target = self.bots[target_idx].pos();
+            let (tx, tz) = (target[0], target[2]);
             let ally = self
                 .bots
                 .iter()
                 .enumerate()
                 .find(|(j, a)| *j != i && a.team == self.bots[i].team && a.alive() && a.hp < a.max / 2)
                 .map(|(_, a)| (a.x, a.z));
-            let map = self.map;
+            let map = self.cover.layout(self.map);
             let bot_count = self.bots.len();
             let b = &mut self.bots[i];
             let (bx, bz, by) = (b.x, b.z, b.y);
             let d = (tx - bx).hypot(tz - bz);
             let toward = norm(tx - bx, tz - bz);
-            let sight = arena::clear(map, [bx, by + 0.6, bz], [tx, by + 0.6, tz]);
+            let sight = arena::clear(map, b.pos(), target);
             let wr = b.d.p(3).n("range");
             let archetype_band = match b.burst_kind() {
                 BurstKind::Mobility => (wr * 0.40, wr * 0.90),
@@ -841,7 +858,7 @@ impl Battle {
             // chassis speed (3.4 u/s -> 0.057/tick) so tracked bases are not
             // falsely marked stuck while still moving.
             let moved = (bx - e.ai_prev[0]).hypot(bz - e.ai_prev[1]);
-            let wants_move = true;
+            let wants_move = b.act == Action::Idle && !b.guard && b.root <= 0.;
             if wants_move && moved < 0.045 && e.ai_mode != 4 {
                 e.ai_stuck = e.ai_stuck.saturating_add(1);
             } else {
@@ -871,7 +888,8 @@ impl Battle {
                         _ => 48,
                     };
             }
-            let mut mode = e.ai_mode;
+            let mut mode = if !sight { 3 } else { e.ai_mode };
+            if sight { e.ai_waypoint = None; }
             if stuck && mode != 3 {
                 e.ai_side *= -1.;
                 mode = 3;
@@ -955,32 +973,17 @@ impl Battle {
                 }
                 4 => (-toward.0 * 0.7, -toward.1 * 0.7),
                 _ => {
-                    // Cover-aware flank: search blocker corners and orbit
-                    // offsets for a waypoint whose whole path is clear.
-                    if let Some(p) =
-                        arena::flank_point(map, bx, bz, by, tx, tz, by, side)
-                    {
-                        norm(p[0] - bx, p[1] - bz)
-                    } else {
-                        // Fallback: commit to the side with a local probe.
-                        let perp = (-toward.1 * side, toward.0 * side);
-                        let mut candidates: Vec<[f32; 2]> = Vec::new();
-                        candidates.push([tx + perp.0 * 3.4, tz + perp.1 * 3.4]);
-                        candidates.push([tx - perp.0 * 3.4, tz - perp.1 * 3.4]);
-                        if self.map == 1 {
-                            candidates.push([side * 8., if bx.abs() < 6. { bz } else { tz }]);
-                        }
-                        let mut chosen = None;
-                        for c in &candidates {
-                            let v = norm(c[0] - bx, c[1] - bz);
-                            let probe = [bx + v.0 * 1.8, bz + v.1 * 1.8];
-                            if arena::clear(map, [bx, by + 0.6, bz], [probe[0], by + 0.6, probe[1]]) {
-                                chosen = Some(v);
-                                break;
-                            }
-                        }
-                        chosen.unwrap_or(toward)
+                    let at = [bx, bz];
+                    e.ai_waypoint = e.ai_waypoint.filter(|(p, id, until)| {
+                        *id == target_idx && self.tick < *until
+                            && (p[0]-bx).hypot(p[1]-bz) > 0.38
+                            && arena::walk_clear(map, at, *p, by)
+                    });
+                    if e.ai_waypoint.is_none() {
+                        e.ai_waypoint = arena::flank_point(map, at, by, target, side, wr)
+                            .map(|p| (p, target_idx, self.tick + 84));
                     }
+                    e.ai_waypoint.map_or(tangent, |(p, _, _)| norm(p[0] - bx, p[1] - bz))
                 }
             };
             // Tracked bases commit to straight lines; reduce rapid circling.
@@ -999,13 +1002,13 @@ impl Battle {
             }
             // Rotate away from blocked geometry; never keep pushing a wall.
             let probe = [bx + world.0 * 1.6, bz + world.1 * 1.6];
-            if !arena::clear(map, [bx, by + 0.6, bz], [probe[0], by + 0.6, probe[1]]) {
+            if !(mode == 3 && e.ai_waypoint.is_some()) && !arena::walk_clear(map, [bx,bz], probe, by) {
                 let mut found = None;
                 for rot in [0.6, -0.6, 1.2, -1.2, side * 1.57] {
                     let (s, c) = rot.sin_cos();
                     let v = (world.0 * c - world.1 * s, world.0 * s + world.1 * c);
                     let p2 = [bx + v.0 * 1.6, bz + v.1 * 1.6];
-                    if arena::clear(map, [bx, by + 0.6, bz], [p2[0], by + 0.6, p2[1]]) {
+                    if arena::walk_clear(map, [bx,bz], p2, by) {
                         found = Some(v);
                         break;
                     }
@@ -1022,7 +1025,7 @@ impl Battle {
         let b = &self.bots[i];
         let t = &self.bots[target_idx];
         let d = dist(b, t);
-        let sight = arena::clear(self.map, b.pos(), t.pos());
+        let sight = arena::clear(self.cover.layout(self.map), b.pos(), t.pos());
         let threat = self
             .shots
             .iter()
@@ -1055,10 +1058,15 @@ impl Battle {
         let melee_range = if b.burst_kind() == BurstKind::Raging { 2.1 } else { 1.75 };
         let setup = matches!(b.d.parts[4],2|3) && b.d.parts[3]==0 && b.cd[3]<=0.
             && sight && d<12. && t.root<=0. && t.vx.hypot(t.vz)>1.5;
+        let sprint_lane = !sight && !threat && b.act == Action::Idle
+            && b.fuel > b.d.p(2).n("tank")*0.70
+            && b.equipment.ai_waypoint.is_some_and(|(p, id, until)| id == target_idx
+                && self.tick < until && (p[0]-b.x).hypot(p[1]-b.z) > b.d.p(2).n("dash")*0.35 + 0.7);
         Cmd {
             x,
             z,
-            shoot: sight && d < b.d.p(3).n("range") && (b.d.parts[3] != 5 || d > 4.7),
+            shoot: d < b.d.p(3).n("range") && (b.d.parts[3] != 5 || d > 4.7)
+                && (sight || self.cover.first_on_ray(self.map,b.pos(),t.pos()).is_some()),
             sub: setup || (b.d.parts[3]==4 && threat && b.shield<=0.) ||
                 (b.d.parts[3]==1 && b.rally<=0. && self.bots.iter().any(|a|a.team==b.team && a.act==Action::Skill && dist(a,b)<7.)) ||
                 (sight && d < 14. && clock % 70 < 14),
@@ -1072,11 +1080,11 @@ impl Battle {
                 _ => (sight && d < 9.) || b.fuel < b.d.p(2).n("tank") * 0.47,
             },
             skill_held: match b.d.parts[4] {1 => sight && b.fuel > 25., 2 => t.root > 0.35, _ => false},
-            jump: (!sight && clock % 100 < 6)
+            jump: (!sight && b.equipment.ai_waypoint.is_none() && clock % 100 < 6)
                 || b.equipment.ai_stuck >= 2
                 || (b.d.parts[1] == 3 && b.equipment.rebound > 0. && threat),
-            rise: (!sight && clock % 100 < 28) || (b.d.parts[2] == 5 && b.act == Action::Dash && d > 8. && !threat),
-            dash: twin_follow
+            rise: (!sight && b.equipment.ai_waypoint.is_none() && clock % 100 < 28) || (b.d.parts[2] == 5 && b.act == Action::Dash && d > 8. && !threat),
+            dash: sprint_lane || twin_follow
                 || (!threat && d > if b.burst_kind() == BurstKind::Raging { 12. } else { 10. } && clock % 100 < 6),
             step: step && !answer_close,
             step_held: false,
@@ -1221,7 +1229,7 @@ impl Battle {
                 b.shield = 0.;
                 b.shielding = None
             }
-            if b.recovering(self.map) { continue; }
+            if b.recovering(self.cover.layout(self.map)) { continue; }
             if b.chain == 0. {
                 b.combo = 0
             }
@@ -1249,11 +1257,11 @@ impl Battle {
                     b.act = Action::Idle;
                 }
             }
-            let h = arena::floor(self.map, b.x, b.z, b.y);
+            let h = arena::floor(self.cover.layout(self.map), b.x, b.z, b.y);
             let grounded = b.y <= h + 0.0001 && b.vy <= 0.;
             let side=(b.x-pt[0])*foe_yaw.cos()-(b.z-pt[2])*foe_yaw.sin();
             let flank_sight=b.d.parts[0]<=1 && (pt[0]-b.x).hypot(pt[2]-b.z)<12.
-                && arena::clear(self.map,b.pos(),pt);
+                && arena::clear(self.cover.layout(self.map),b.pos(),pt);
             b.profile_tick(c,grounded,side/(b.x-pt[0]).hypot(b.z-pt[2]).max(0.01),flank_sight);
             if b.d.parts[1]==3 && c.jump && b.equipment.rebound>0. && !b.equipment.rebounded && b.act==Action::Land {
                 b.take_off();
@@ -1425,7 +1433,7 @@ impl Battle {
             let (wx,wz,aa)=b.equip_ground_motion(wx,wz,aa,grounded);
             b.vx += (wx - b.vx).clamp(-aa * DT, aa * DT);
             b.vz += (wz - b.vz).clamp(-aa * DT, aa * DT);
-            (b.x, b.z) = arena::move_axis(self.map, b.x, b.y, b.z, b.vx * DT, b.vz * DT);
+            (b.x, b.z) = arena::move_axis(self.cover.layout(self.map), b.x, b.y, b.z, b.vx * DT, b.vz * DT);
             b.vy -= 13. * DT;
             if !hard && !b.act.committed() && !c.rise && b.equipment.glide>0. && !b.hot {b.vy=0.;}
             if b.d.parts[1]==5 && !hard && !b.hot && !b.guard && !grounded {b.vy=b.vy.max(-1.8);}
@@ -1433,12 +1441,12 @@ impl Battle {
                 b.vx*=0.62;b.vz*=0.62;
             }
             let ny = b.y + b.vy * DT;
-            if b.vy > 0. && arena::solid(self.map, b.x, ny + 0.94, b.z, 0.09) {
+            if b.vy > 0. && arena::solid(self.cover.layout(self.map), b.x, ny + 0.94, b.z, 0.09) {
                 b.vy = 0.
             } else {
                 b.y = ny
             }
-            let floor = arena::floor(self.map, b.x, b.z, b.old[1].max(b.y));
+            let floor = arena::floor(self.cover.layout(self.map), b.x, b.z, b.old[1].max(b.y));
             if b.y <= floor {
                 if !reeling && !grounded && b.vy < -0.9 {
                     if b.d.parts[1]==3 {
@@ -1504,7 +1512,7 @@ impl Battle {
                 && (melee_pressed
                     || ((pt[0] - b.x).hypot(pt[2] - b.z) <= MELEE[0].reach + 0.45
                         && (pt[1] - b.pos()[1]).abs() < 1.05
-                        && arena::clear(self.map, b.pos(), pt)))
+                        && arena::clear(self.cover.layout(self.map), b.pos(), pt)))
             {
                 self.strike(i);
                 Some(Action::Melee)
@@ -1531,12 +1539,12 @@ impl Battle {
             if let Some(j)=self.bots.iter().position(|b|{
                 let (x,z)=(b.x-a.x,b.z-a.z);
                 b.alive() && b.team!=a.team && (a.y-b.y).abs()<0.8 && x.hypot(z)<1.18
-                    && x*sx+z*sz>0.10 && arena::clear(self.map,a.pos(),b.pos())
+                    && x*sx+z*sz>0.10 && arena::clear(self.cover.layout(self.map),a.pos(),b.pos())
             }){
                 self.bots[i].equipment.ram=false;
                 let b=&mut self.bots[j];
                 if !b.guard && b.protect<=0. && b.act!=Action::Down && !b.equipment.braced && !(self.training && j!=0) {
-                    for _ in 0..5 {(b.x,b.z)=arena::move_axis(self.map,b.x,b.y,b.z,sx*0.18,sz*0.18);}
+                    for _ in 0..5 {(b.x,b.z)=arena::move_axis(self.cover.layout(self.map),b.x,b.y,b.z,sx*0.18,sz*0.18);}
                 }
                 self.impact(self.bots[j].pos(),self.bots[i].team,ImpactKind::Chip,[sx,0.,sz],Some((i,j)));
             }
@@ -1548,6 +1556,18 @@ impl Battle {
         let mut contacts = [None; 4];
         for (i, contact) in contacts.iter_mut().enumerate().take(n) {
             let b = &self.bots[i];
+            let swing = &MELEE[b.melee_step as usize];
+            if b.act==Action::Melee && self.tick-b.melee_born==swing.hit {
+                let p=b.pos();
+                let tip=[p[0]+swing.reach*b.yaw.sin(),p[1],p[2]+swing.reach*b.yaw.cos()];
+                if let Some(id)=self.cover.first_on_ray(self.map,p,tip) {
+                    let dir=[b.yaw.sin(),0.,b.yaw.cos()];
+                    self.cover.strike(id,swing.damage,self.tick);
+                    self.bots[i].windup=None;
+                    self.impact(tip,2,ImpactKind::Chip,dir,None);
+                    continue;
+                }
+            }
             if let Some((j, id)) = b.windup {
                 let beat = &MELEE[b.melee_step as usize];
                 if !b.alive() || b.act != Action::Melee || b.target != j {
@@ -1556,7 +1576,7 @@ impl Battle {
                     if self.bots[j].alive()
                         && dist(b, &self.bots[j]) <= beat.reach
                         && (b.y - self.bots[j].y).abs() < 1.0
-                        && arena::clear(self.map, b.pos(), self.bots[j].pos())
+                        && arena::clear(self.cover.layout(self.map), b.pos(), self.bots[j].pos())
                     {
                         *contact = Some((i, j, id, beat));
                     }
@@ -1648,6 +1668,7 @@ impl Battle {
         b.y = 0.;
         b.old = [b.x, b.y, b.z];
         b.hp = b.respawn_hp;
+        b.scar=[0.,0.70,0.12];
         b.equipment=Default::default();
         b.fuel = b.d.p(2).n("tank");
         b.vy = 0.;
@@ -1709,7 +1730,7 @@ impl Battle {
         b.melee_buffered = false;
         b.windup = (d <= beat.reach + 0.45
             && (b.y + 0.62 - p[1]).abs() < 1.05
-            && arena::clear(self.map, b.pos(), p))
+            && arena::clear(self.cover.layout(self.map), b.pos(), p))
             .then_some((j, self.tick * 4 + i as u32));
     }
     fn fire(&mut self, i: usize, alt: bool) {
@@ -1747,7 +1768,7 @@ impl Battle {
         };
         let range = a.n("range");
         let d = (p[0] - tgt[0]).hypot(p[2] - tgt[2]);
-        let red = d < range && d > 0.01 && arena::clear(self.map, p, tgt);
+        let red = d < range && d > 0.01 && arena::clear(self.cover.layout(self.map), p, tgt);
         let yaw = if red && !(k==3 && alt) {
             (tgt[0] - p[0]).atan2(tgt[2] - p[2])
         } else {
@@ -1813,7 +1834,7 @@ impl Battle {
             for ally in &mut self.bots {
                 if !ally.alive() || ally.team!=team || ally.recovery.is_some() {continue;}
                 let q=ally.pos();
-                if (q[0]-p[0]).hypot(q[2]-p[2]).hypot(q[1]-p[1])>7. || !arena::clear(self.map,p,q) {continue;}
+                if (q[0]-p[0]).hypot(q[2]-p[2]).hypot(q[1]-p[1])>7. || !arena::clear(self.cover.layout(self.map),p,q) {continue;}
                 if k==1 {
                     ally.rally=2.5;
                 } else if ally.shield<=0. {
@@ -1829,7 +1850,8 @@ impl Battle {
         let mut expanded=Vec::new();
         let mut cluster_contacts=Vec::new();
         let bots = &self.bots;
-        let map = self.map;
+        let base_map = self.map;
+        let cover = &mut self.cover;
         let releases = &mut self.releases;
         let traces = &mut self.traces;
         let mut finish = |s: &Shot, end: [f32; 3]| {
@@ -1848,6 +1870,7 @@ impl Battle {
         };
         let tick = self.tick;
         self.shots.retain_mut(|s| {
+            let map=cover.layout(base_map);
             if s.wait > 0. {
                 s.wait -= DT;
                 return true;
@@ -1928,13 +1951,18 @@ impl Battle {
                     }
                 }
                 ric.push((lo, s.v));
+                if let Some(id)=cover.at(base_map,hi,0.025) {
+                    cover.strike(id,s.damage,tick);
+                    finish(s,lo);
+                    return false;
+                }
                 if s.kind==2 && s.bounce > 0 {
                     s.bounce = 0;
                     s.p = old;
                     s.path.push(lo);
                     // Identify the contacted face, preserving tangent velocity.
                     let mut normal=[0.,1.,0.];
-                    if let Some(a)=arena::MAPS[map].iter().find(|a| a[8]>0. && (hi[0]-a[0]).abs()<=a[2]*0.5 && (hi[2]-a[1]).abs()<=a[3]*0.5 && hi[1]>a[6] && hi[1]<arena::top(a,hi[0])-0.014) {
+                    if let Some(a)=arena::LAYOUTS[map].iter().find(|a| a[8]>0. && (hi[0]-a[0]).abs()<=a[2]*0.5 && (hi[2]-a[1]).abs()<=a[3]*0.5 && hi[1]>a[6] && hi[1]<arena::top(a,hi[0])-0.014) {
                         let top=arena::top(a,hi[0])-0.015;
                         let ds=[((hi[0]-a[0]).abs()-a[2]*0.5).abs(), (hi[1]-top).abs().min((hi[1]-a[6]).abs()), ((hi[2]-a[1]).abs()-a[3]*0.5).abs()];
                         let k=(0..3).min_by(|x,y|ds[*x].total_cmp(&ds[*y])).unwrap();
@@ -2129,6 +2157,10 @@ impl Battle {
             .round()
             .max(if guarded { 0. } else { 1. }) as i32;
         let paid = b.hp.min(dmg);
+        if paid > 0 && b.hp == b.max {
+            let (s,c)=b.yaw.sin_cos();
+            b.scar=[(-dx*c+dz*s)*0.21,(p[1]-b.y).clamp(0.42,0.86),(-dx*s-dz*c)*0.15];
+        }
         b.hp -= paid;
         b.flash = 0.12;
         // 觉醒期间不积攒觉醒槽，避免整段觉醒内回满后连续释放。
@@ -2318,6 +2350,32 @@ mod contact_tests {
         }
         assert!(saw_los, "both bots must flank the pillar and regain sight");
         assert!(min_d < 9., "bots should close around the cover, got {min_d}");
+    }
+    #[test]
+    fn harbor_bot_finds_a_firing_lane_around_two_rows_of_boxes() {
+        for side in [-1.,1.] {
+            let mut b = Battle::new(1,vec![Design::default();2],91);
+            (b.bots[0].x,b.bots[0].z) = (9.*side,-3.);
+            (b.bots[1].x,b.bots[1].z) = (-9.*side,3.);
+            assert!(!arena::clear(b.cover.layout(1),b.bots[0].pos(),b.bots[1].pos()));
+            assert!((0..180).any(|_| {
+                b.advance(Some(Cmd::default()));
+                arena::clear(b.cover.layout(1),b.bots[0].pos(),b.bots[1].pos())
+            }));
+        }
+    }
+    #[test]
+    fn flyby_detects_only_new_segments_passing_close_to_the_listener() {
+        let mut path = FlightPath::new([-2.,1.,0.]);
+        path.push([-1.,1.,0.]);
+        let ear = [0.,1.,0.75];
+        assert!(!path.passed_near(ear,1));
+        path.push([1.,1.,0.]);
+        assert!(path.passed_near(ear,1));
+        assert!(!path.passed_near([0.,1.,4.],1));
+        path.push([2.,1.,0.]);
+        assert!(!path.passed_near(ear,1));
+        assert!(path.passed_near(ear,2));
     }
     #[test]
     fn spectator_camera_input_does_not_change_ai_combat() {
@@ -2947,4 +3005,3 @@ mod contact_tests {
         assert_eq!(b.outcome, None);
     }
 }
-

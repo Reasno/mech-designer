@@ -14,5 +14,25 @@ for k,(name,du,f,end,grain) in enumerate([
     if k==7:base+=.42*np.sin(phase*2.72)
     noise=np.random.default_rng(913+k).normal(0,1,len(t));noise=np.convolve(noise,[.2,.4,.3,.1],mode='same')
     s=(base*.45+noise*grain)*np.exp(-4*u)*np.minimum(1,t/.005)*np.minimum(1,(du-t)/.025)
+    if k<6:
+        # The initial actuator clicks before the lower housing resonates.
+        click=np.diff(noise,prepend=0)*np.exp(-t/.012)
+        body=np.sin(2*np.pi*(95+12*k)*t)*np.exp(-t/.074)
+        steel=np.sin(2*np.pi*(1640+173*k)*t)*np.exp(-t/.038)
+        s+=(.24*click+.22*body+.13*steel)*np.minimum(1,t/.0015)*np.minimum(1,(du-t)/.025)
     with wave.open(str(d/(name+'.wav')),'wb') as w:
         w.setparams((1,2,hz,0,'NONE',''));w.writeframes(np.int16(np.clip(s,-1,1)*22600).tobytes())
+
+for name,duration in [('flyby',.24),('surface-ping',.28)]:
+    t=np.arange(round(hz*duration))/hz
+    if name=='flyby':
+        sweep=2*np.pi*(1900*t-2550*t*t)
+        air=np.random.default_rng(721).normal(0,1,len(t))
+        signal=(.31*np.sin(sweep)+.17*np.diff(air,prepend=0))*np.sin(np.pi*t/duration)**2
+    else:
+        signal=sum(g*np.sin(2*np.pi*f*t)*np.exp(-t/tau)
+                   for f,g,tau in [(770,.48,.085),(1880,.26,.052),(3020,.18,.025)])
+        signal*=np.minimum(1,t/.002)*np.minimum(1,(duration-t)/.020)
+    with wave.open(str(d/(name+'.wav')),'wb') as w:
+        w.setparams((1,2,hz,0,'NONE',''))
+        w.writeframes(np.int16(np.clip(signal,-.95,.95)*24000).tobytes())

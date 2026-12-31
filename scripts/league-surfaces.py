@@ -72,6 +72,22 @@ for i,(base,panel,rule,ink,accent) in enumerate(pal):
     for x,y in [(68,390),(722,600)]:
         txt(x,y,serial,22,accent);txt(x,y+32,words[0],30,ink);txt(x,y+64,words[1],30,ink)
         line([(x,y+109),(x+128,y+109)],rule,4)
+    # Flush access plates, slotted drains and rubbed panel lips baked into
+    # the playfield. These stay flat under the feet and share its one texture.
+    for cx,cy in [(148,310),(804,378),(234,725),(857,778)]:
+        w,h=[(110,68),(125,78),(101,83)][i]
+        p=[(cx-w//2+9,cy-h//2),(cx+w//2,cy-h//2),(cx+w//2,cy+h//2-9),
+           (cx+w//2-9,cy+h//2),(cx-w//2,cy+h//2),(cx-w//2,cy-h//2+9)]
+        d.polygon(p,fill=panel);d.line(p+[p[0]],fill=base,width=5)
+        line([p[5],p[0],p[1]],rule,3)
+        for k in range(5):
+            x=cx-23+k*11;line([(x,cy+12),(x+10,cy-12)],base,5)
+        for x in (cx-w//2+12,cx+w//2-12):
+            for y in (cy-h//2+11,cy+h//2-11):
+                d.ellipse((x-3,y-3,x+3,y+3),fill=ink);line([(x-2,y),(x+2,y)],rule,1)
+    for y in (210,810):
+        for x in range(352,675,32):
+            d.rounded_rectangle((x,y,x+25,y+7),radius=2,fill=base,outline=rule,width=2)
     # Printed shadows from each solid volume; raking key light falls from the far left.
     mask=Image.new('L',(N,N));md=ImageDraw.Draw(mask)
     for x,z,w,dep,h,mat,y,r,solid in maps[i][7:]:
@@ -92,6 +108,13 @@ for i,(base,panel,rule,ink,accent) in enumerate(pal):
     for j in range(4):
         x=j%2*512;y=j//2*512
         colors=[['#497978','#6b9a91','#b49069','#91ac96'],['#9b735c','#b59173','#7e655f','#d2a773'],['#51608b','#758aab','#686d89','#95b3b7']][i];ad.rectangle((x,y,x+511,y+511),fill=colors[j])
+        # Bevel shadows and diagonal brace plates repeat across the atlas;
+        # the broad raised lips remain readable from a battle camera.
+        ad.rounded_rectangle((x+13,y+14,x+498,y+499),radius=22,outline=base,width=8)
+        ad.line([(x+26,y+421),(x+26,y+57),(x+53,y+30),(x+459,y+30)],fill=rule,width=6)
+        for ax,ay in [(46,48),(468,48),(46,466),(468,466)]:
+            ad.ellipse((x+ax-7,y+ay-7,x+ax+7,y+ay+7),fill=base)
+            ad.line((x+ax-3,y+ay-2,x+ax+3,y+ay+2),fill=ink,width=3)
         if i==1:
             for k in range(0,512,13):ad.line((x+5,y+k,x+507,y+k),fill='#ad876d' if j==1 else colors[j],width=2)
             ad.rectangle((x+83,y+95,x+168,y+171),outline='#836955',width=5)

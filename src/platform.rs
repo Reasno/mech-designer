@@ -1,5 +1,35 @@
 use mech_designer::garage::Garage;
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
+pub mod macos {
+    use std::ffi::c_void;
+
+    unsafe extern "C" {
+        fn glfwInitHint(hint: i32, value: i32);
+        fn mech_begin_activity() -> *mut c_void;
+        fn mech_end_activity(token: *mut c_void);
+        pub fn mech_order_window_back(window: *mut c_void);
+        pub fn mech_window_occluded(window: *mut c_void) -> bool;
+    }
+
+    pub struct BackgroundActivity(*mut c_void);
+
+    impl BackgroundActivity {
+        pub fn begin() -> Self {
+            unsafe {
+                // GLFW_COCOA_MENUBAR: leave the foreground application's menu in place.
+                glfwInitHint(0x0005_1002, 0);
+                Self(mech_begin_activity())
+            }
+        }
+    }
+
+    impl Drop for BackgroundActivity {
+        fn drop(&mut self) {
+            unsafe { mech_end_activity(self.0) }
+        }
+    }
+}
 pub fn root() -> PathBuf {
     if cfg!(target_os = "emscripten") {
         return "/assets".into();

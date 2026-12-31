@@ -488,6 +488,16 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
     }
     for bot in b.bots {
         awakening::geometry(&mut pen, bot, alpha.min(1.));
+        if bot.alive() && bot.hp*3 < bot.max {
+            let t=(b.tick as f32+alpha)/60.;
+            for j in 0..3 {
+                let age=(t*1.2+j as f32/3.).fract();
+                let origin=add(bot.pos(),[-0.12*bot.yaw.sin(),0.24,-0.12*bot.yaw.cos()]);
+                let p=add(origin,[(age*4.+j as f32).sin()*age*0.12,age*0.72,age*0.12]);
+                pen.ribbon(p,add(p,[0.03,0.12+age*0.15,0.02]),0.045+age*0.12,0.12+age*0.13,
+                    0x453e3b,(1.-age)*0.36);
+            }
+        }
     }
     for e in b.fx {
         let t = (((b.tick - e.born) as f32 + alpha) / e.life() as f32).clamp(0., 1.);

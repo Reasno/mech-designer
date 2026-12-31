@@ -68,15 +68,64 @@ impl Set {
         self.mesh.vertexCount as u32
     }
     pub fn draw(&self) {
+        self.draw_at(0.,0.,0.);
+    }
+    pub fn draw_at(&self,x:f32,y:f32,z:f32) {
         unsafe {
             let mut m: r::Matrix = std::mem::zeroed();
             m.m0 = 1.;
             m.m5 = 1.;
             m.m10 = 1.;
             m.m15 = 1.;
+            m.m12=x;m.m13=y;m.m14=z;
             r::DrawMesh(self.mesh, self.mat, m)
         }
     }
+}
+
+/// Interlocking enclosure, panel recesses and replaceable copper catches.
+/// Each damage stage is one static uploaded mesh shared by both barricades.
+pub fn breakwater(map:usize,stage:usize,shader:r::Shader)->Set {
+    let mut k=Kit::default();
+    let [_,_,w,d,h,..]=arena::CRATES[map][0];
+    let paint=[0x497678,0xad7953,0x70758b][map];
+    let lip=[0x92bbac,0xd5ad79,0xb2c4c8][map];
+    if stage==2 {
+        k.block(0.,0.012,0.,w*0.91,0.023,d*0.78,0x4b4942);
+        for i in 0..5 {let f=i as f32;
+            k.block((f-2.)*0.16,0.033,(f*2.2).sin()*0.18,0.22,0.035,0.12,if i%2==0 {paint}else{0xaf8b61});
+        }
+        return k.upload(shader);
+    }
+    k.block(0.,h*0.48,0.,w*0.94,h*0.90,d*0.92,0x333f41);
+    k.block(0.,h*0.95,0.,w*0.96,h*0.10,d*0.96,lip);
+    for s in [-1.,1.] {
+        k.block(s*w*0.40,0.078,0.,w*0.16,0.155,d,0x3e4846);
+        k.block(s*w*0.47,h*0.51,0.,w*0.06,h*0.88,d*0.86,paint);
+        let face=s*d*0.478;
+        for side in [-1.,1.] {
+            let x=side*w*0.231;
+            k.block(x,h*0.49,face,w*0.423,h*0.72,0.048,paint);
+            k.block(x,h*0.77,face+s*0.028,w*0.39,0.035,0.021,lip);
+            k.block(x,h*0.30,face+s*0.031,w*0.23,0.11,0.024,0x414d4e);
+            for j in 0..4 {
+                k.block(x+w*(j as f32-1.5)*0.048,h*0.31,face+s*0.048,0.036,0.085,0.018,lip);
+            }
+        }
+        k.block(0.,h*0.54,face+s*0.034,w*0.071,h*0.77,0.045,0x5c5042);
+        for j in [0.30,0.71] {
+            k.block(0.,h*j,face+s*0.067,w*0.138,0.10,0.061,0xe4ae68);
+            k.block(0.,h*j,face+s*0.103,w*0.065,0.037,0.012,0x5a4433);
+        }
+        if stage==1 {
+            let line=[[-0.44,0.81],[-0.25,0.64],[-0.31,0.53],[-0.12,0.40],[-0.18,0.33],[0.06,0.22]];
+            for q in line.windows(2) {
+                k.spar([q[0][0]*w,q[0][1]*h,face+s*0.065],[q[1][0]*w,q[1][1]*h,face+s*0.065],
+                    0.042,0.02,0x302c28);
+            }
+        }
+    }
+    k.upload(shader)
 }
 impl Kit {
     fn prism(&mut self, p: P, axes: [P; 3], c: u32) {

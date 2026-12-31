@@ -5,6 +5,7 @@ mod model;
 mod platform;
 mod pose;
 mod scene;
+mod sound;
 mod ui;
 use gizlet_device_input::{Button as B, Input};
 use mech_designer::{
@@ -23,6 +24,8 @@ struct App {
     models: model::Models,
     ui: ui::Ui,
     input: Input,
+    #[cfg(not(target_os = "emscripten"))]
+    background: bool,
     previous: u32,
     accum: f32,
     clock: f32,
@@ -32,14 +35,15 @@ struct App {
     last_jump: f32,
     prior_axis: (i8, i8),
     prior_r_axis: (i8, i8),
-    sounds: Vec<r::Sound>,
+    sounds: sound::Sounds,
+    last_flyby: f32,
     music: Option<r::Music>,
     battle_music: Option<r::Music>,
     battle_track: bool,
     root: std::path::PathBuf,
     baseline: bool,
     bench: Option<usize>,
-    #[cfg(target_os = "emscripten")]
+    #[cfg(any(target_os = "emscripten", target_os = "macos"))]
     inspect: bool,
     intervals: Vec<f64>,
     presented: f64,
@@ -96,11 +100,12 @@ impl App {
         #[cfg(target_os = "emscripten")]
         let active = unsafe { platform::mech_active() != 0 };
         #[cfg(not(target_os = "emscripten"))]
-        let active = cfg!(feature = "gizlet-os") || unsafe { r::IsWindowFocused() };
+        let active = cfg!(feature = "gizlet-os") || self.background || unsafe { r::IsWindowFocused() };
         let f = self.input.read(self.clock as f64);
         self.ui.hints.keyboard_active = f.keyboard_is_gamepad;
         let held = |b: B| f.active(b);
-        let edge = |b: B| held(b) && self.previous & (1 << b as u8) == 0;
+        let edge = |b: B| f.presses[b as usize]
+            || (f.mapped.down(b) && self.previous & (1 << b as u8) == 0);
         let (sx, sy) = f.mapped.sticks[0];
         let axis = (
             if sx.abs() > 0.58 {
@@ -175,7 +180,9 @@ impl App {
         let prior_tick = self.g.battle.as_ref().map_or(0, |b| b.tick);
         self.g.event = 0;
         if self.bench.is_some() {
-            if self.frames <= 180 {
+            if self.bench==Some(3) {
+                self.g.turn += dt*0.65;
+            } else if self.frames <= 180 {
                 for _ in 0..2 {
                     self.g.battle.as_mut().unwrap().advance(None)
                 }
@@ -318,57 +325,62 @@ impl App {
             }
             self.battle_track = battle_page;
         }
-        if !self.sounds.is_empty() {
+        {
             use mech_designer::flow::replay::Angle;
             let after_replay = self.g.finish.as_ref().and_then(|f| f.replay_at(0.));
             if before_replay.is_some_and(|m| m.angle == Angle::Close && m.offset < 0.)
                 && after_replay.is_some_and(|m| m.angle == Angle::Close && m.offset >= 0.)
             {
-                unsafe { r::PlaySound(self.sounds[4]); }
+                self.sounds.play(4,1.,0.,1.);
             }
             if old == Page::Fight && matches!(self.g.page, Page::Fight | Page::Finish) && self.bench.is_none() {
                 if let Some(b) = &self.g.battle {
-                    for e in b
-                        .releases
-                        .iter()
-                        .filter(|e| {
-                            e.born > prior_tick && e.owner == self.g.focus
-                        })
-                    {
-                        let s = self.sounds[11 + e.kind as usize];
-                        unsafe {
-                            r::SetSoundPitch(s, if e.alt { 0.80 } else { 1. });
-                            r::PlaySound(s);
-                        }
+                    let focus = self.g.focus.min(b.bots.len() - 1);
+                    let listener = b.bots[focus].pos();
+                    let distance = |p: [f32;3]| (p[0]-listener[0]).hypot(p[1]-listener[1]).hypot(p[2]-listener[2]);
+                    let target = b.bots[b.bots[focus].target].pos();
+                    let bearing = (target[0]-listener[0]).atan2(target[2]-listener[2]) + self.g.view;
+                    let play_at = |id, p: [f32;3], volume: f32, pitch:f32| {
+                        let gap = distance(p);
+                        let right = (listener[0]-p[0])*bearing.cos()+(p[2]-listener[2])*bearing.sin();
+                        self.sounds.play(id,volume/(1.+0.09*gap),(0.72*right/gap.max(1.)).clamp(-0.72,0.72),pitch);
+                    };
+                    // Choose the nearest release of each voice in this frame.
+                    for kind in 0..6 {
+                        let Some(e) = b.releases.iter().filter(|e| e.born > prior_tick && e.kind == kind)
+                            .min_by(|a,c| distance(a.p).total_cmp(&distance(c.p))) else { continue };
+                        play_at(11+e.kind as usize,e.p,0.95,if e.alt {0.80} else {1.});
                     }
                     if b.fx.iter().any(|e| {
                         e.born > prior_tick && e.kind == mech_designer::sim::ImpactKind::Block
                     }) {
-                        unsafe {
-                            r::PlaySound(self.sounds[18]);
+                        self.sounds.play(18,1.,0.,1.);
+                    }
+                    if let Some(e) = b.fx.iter().filter(|e| e.born > prior_tick &&
+                        e.kind == mech_designer::sim::ImpactKind::Chip && e.pair.is_none())
+                        .min_by(|a,c| distance(a.p).total_cmp(&distance(c.p))) {
+                        play_at(20,e.p,0.68,1.);
+                    }
+                    if b.tick > prior_tick && self.clock-self.last_flyby >= 0.18 {
+                        if let Some(s) = b.shots.iter().filter(|s| s.owner != focus &&
+                            b.bots[s.owner].team != b.bots[focus].team && s.wait <= 0.)
+                            .find(|s| s.path.passed_near(listener,(b.tick-prior_tick) as usize)) {
+                            play_at(19,s.p,0.82,1.);
+                            self.last_flyby = self.clock;
                         }
                     }
-                    let focus = self.g.focus.min(b.bots.len() - 1);
                     if b.bots[focus].act == mech_designer::sim::Action::Melee
                         && b.bots[focus].melee_born > prior_tick
                     {
-                        let s = self.sounds[17];
-                        unsafe {
-                            r::SetSoundPitch(s, [1.08, 1.20, 0.80][b.bots[focus].melee_step as usize]);
-                            r::PlaySound(s);
-                        }
+                        self.sounds.play(17,1.,0.,[1.08,1.20,0.80][b.bots[focus].melee_step as usize]);
                     }
                     for c in b.casts.iter().filter(|c| c.owner == focus) {
                         for (beat, at) in c.beats_at().enumerate().filter(|(_, at)| *at > prior_tick) {
-                            let s = self.sounds[5 + c.kind as usize];
-                            unsafe {
-                                r::SetSoundPitch(s, if at == c.born + c.final_age() {
+                            self.sounds.play(5+c.kind as usize,1.,0.,if at == c.born + c.final_age() {
                                     0.88
                                 } else {
                                     1.20 + beat as f32 * 0.12
                                 });
-                                r::PlaySound(s);
-                            }
                         }
                     }
                 }
@@ -377,14 +389,6 @@ impl App {
                 Some(0)
             } else {
                 match self.g.event {
-                    1 if self.g.battle.as_ref().is_some_and(|b| {
-                        b.releases
-                            .iter()
-                            .any(|e| e.owner != 0 && e.born > prior_tick)
-                    }) =>
-                    {
-                        Some(1)
-                    }
                     2 => Some(2),
                     3 => Some(3),
                     4 => Some(4),
@@ -392,7 +396,7 @@ impl App {
                 }
             };
             if let Some(i) = idx {
-                unsafe { r::PlaySound(self.sounds[i]) }
+                self.sounds.play(i,1.,0.,1.);
             }
         }
         self.bench_turn += (self.g.turn - self.bench_turn) * (1. - (-16. * dt).exp());
@@ -408,8 +412,25 @@ impl App {
         );
         self.ui.draw(&self.g, self.clock);
         unsafe { r::EndDrawing() }
+        #[cfg(target_os = "macos")]
+        if self.inspect && (self.frames % 30 == 1 || old != self.g.page) {
+            println!("{}", serde_json::json!({
+                "page": format!("{:?}", self.g.page), "row": self.g.row,
+                "tick": self.g.battle.as_ref().map_or(0, |b| b.tick),
+                "focused": unsafe { r::IsWindowFocused() },
+                "occluded": unsafe { platform::macos::mech_window_occluded(r::GetWindowHandle()) },
+            }));
+        }
         if self.bench.is_some() {
             let now = unsafe { r::GetTime() };
+            #[cfg(feature="gizlet-os")]
+            if matches!(self.frames,60|90|120|150) {
+                let read=|name:&str|std::fs::read_to_string(format!("/sys/class/power_supply/battery/{name}"))
+                    .ok()?.trim().parse::<i64>().ok();
+                if let (Some(ua),Some(uv))=(read("current_avg"),read("voltage_avg")) {
+                    println!("battery_avg_ua={ua} battery_avg_uv={uv}");
+                }
+            }
             if (31..=180).contains(&self.frames) {
                 self.intervals.push((now - self.presented) * 1000.)
             }
@@ -506,6 +527,7 @@ impl App {
                 state["ready"] = me.can_cast().into();
                 state["cooldown"] = me.cd[3].into();
                 state["weapon"] = me.d.parts[3].into();
+                state["coverHp"]=serde_json::json!(b.cover.hp);
                 state["disc"] = b
                     .shots
                     .iter()
@@ -581,10 +603,26 @@ fn playtest_design(variant: usize) -> mech_designer::parts::Design {
 fn main() {
     let root = platform::root();
     let cap = if cfg!(feature = "gizlet-os") { 32 } else { 60 };
+    let input = Input::default();
+    let background = !cfg!(any(feature = "gizlet-os", target_os = "emscripten"))
+        && (input.is_virtual() || std::env::var_os("GIZLET_BACKGROUND_MODE").is_some_and(|v| v == "1"));
+    let mut flags = r::ConfigFlags::FLAG_WINDOW_RESIZABLE as u32;
+    if background {
+        flags |= r::ConfigFlags::FLAG_WINDOW_UNFOCUSED as u32 | r::ConfigFlags::FLAG_WINDOW_ALWAYS_RUN as u32;
+    }
+    #[cfg(target_os = "macos")]
+    let _activity = background.then(platform::macos::BackgroundActivity::begin);
     unsafe {
         r::SetTraceLogLevel(r::TraceLogLevel::LOG_WARNING as i32);
-        r::SetConfigFlags(r::ConfigFlags::FLAG_WINDOW_RESIZABLE as u32);
+        r::SetConfigFlags(flags);
         r::InitWindow(640, 480, c"机甲设计师".as_ptr());
+        #[cfg(target_os = "macos")]
+        if !r::IsWindowReady() {
+            eprintln!("Cannot open the game window. macOS needs an active display.");
+            std::process::exit(1);
+        } else if background {
+            platform::macos::mech_order_window_back(r::GetWindowHandle());
+        }
         // The playable table is 28 units wide. The outer tabletop is 150.
         // Keep the depth range tight without cutting it off at the far corners.
         r::rlSetClipPlanes(0.18, 128.);
@@ -592,40 +630,11 @@ fn main() {
         r::SetTargetFPS(cap);
         r::InitAudioDevice()
     };
-    let mut sounds = vec![];
+    let mut sounds = sound::Sounds::default();
     let mut music = None;
     let mut battle_music = None;
     if unsafe { r::IsAudioDeviceReady() } {
-        for n in [
-            "tick",
-            "pulse",
-            "contact",
-            "skill",
-            "break",
-            "signature-0",
-            "signature-1",
-            "signature-2",
-            "signature-3",
-            "signature-4",
-            "signature-5",
-            "emitter-0",
-            "emitter-1",
-            "emitter-2",
-            "emitter-3",
-            "emitter-4",
-            "emitter-5",
-            "saber",
-            "parry",
-        ] {
-            let path = CString::new(
-                root.join(format!("audio/{n}.wav"))
-                    .to_string_lossy()
-                    .as_bytes(),
-            )
-            .unwrap();
-            let s = unsafe { r::LoadSound(path.as_ptr()) };
-            sounds.push(s)
-        }
+        sounds=sound::Sounds::load(&root);
         let p = CString::new(root.join("audio/workshop.wav").to_string_lossy().as_bytes()).unwrap();
         let mut m = unsafe { r::LoadMusicStream(p.as_ptr()) };
         m.looping = true;
@@ -650,7 +659,10 @@ fn main() {
     let bench = args
         .iter()
         .find_map(|s| s.strip_prefix("--bench=")?.parse::<usize>().ok())
-        .filter(|m| *m < 3);
+        .filter(|m| *m <= 3);
+    if bench.is_some() && args.iter().any(|s|s=="--uncapped") {
+        unsafe {r::SetTargetFPS(0);}
+    }
     let mut g = Game::new(
         if bench.is_some() {
             Default::default()
@@ -659,11 +671,20 @@ fn main() {
         },
         if bench.is_some() { 73 } else { seed },
     );
-    if let Some(map) = bench {
+    if let Some(map) = bench.filter(|map|*map<3) {
         g.mode = MatchMode::Duo;
         g.map = map;
         g.start();
         g.dirty = false;
+    }
+    if args.iter().any(|s|s=="--playtest") && args.iter().any(|s|s=="--playtest-cover") {
+        g.mode=MatchMode::Duel;g.map=0;g.lineup[0]=playtest_design(1);g.start();g.dirty=false;
+        let b=g.battle.as_mut().unwrap();b.drill=true;
+        let a=mech_designer::arena::CRATES[0][0];
+        for (i,u) in b.bots.iter_mut().enumerate(){
+            u.x=a[0];u.y=0.;u.z=a[1]+if i==0 {-2.8}else{3.0};
+            u.old=[u.x,u.y,u.z];u.protect=0.;u.yaw=if i==0{0.}else{std::f32::consts::PI};
+        }
     }
     if args.iter().any(|s| s == "--playtest-s") {
         g.debug_s_results();
@@ -727,13 +748,14 @@ fn main() {
     }
     let initial_turn = g.turn;
     let workbench_saved = g.garage.bench.clone();
-    let input = Input::default();
     #[allow(unused_mut)]
     let mut app = Box::new(App {
         g,
         models: model::Models::new(&root),
         ui: ui::Ui::load(&root, &input.config),
         input,
+        #[cfg(not(target_os = "emscripten"))]
+        background,
         previous: 0,
         prior_axis: (0, 0),
         prior_r_axis: (0, 0),
@@ -744,13 +766,14 @@ fn main() {
         preview_accum: 0.,
         last_jump: -1.,
         sounds,
+        last_flyby: -1.,
         music,
         battle_music,
         battle_track: false,
         root,
         baseline: std::env::args().any(|s| s == "--baseline"),
         bench,
-        #[cfg(target_os = "emscripten")]
+        #[cfg(any(target_os = "emscripten", target_os = "macos"))]
         inspect: args.iter().any(|s| s == "--playtest"),
         intervals: Vec::with_capacity(150),
         presented: 0.,

@@ -68,6 +68,16 @@
 
 双击 B 发动冲刺。矢量喷推可在冲刺中横推摇杆折向一次；双脉引擎可再按一次 B 接出第二拍；长航堆芯则按住第二次 B 进入持续耗能的巡航。双联速炮副射会强化自身与附近友机，两发弹体错开 0.12 秒，可从间隙穿过；对付多联散炮可以在主射弹包展开前贴近。
 
+## 装甲、弹道与战场
+
+装甲漆面在转台上会随角度映出宽亮带，裸露的铜件有暖色高光。实战中，近处的弹体会照亮朝向它的装甲；按声音的左右方向可辨认近旁的弹道，弹体擦身和撞上掩体各有独立音色。
+
+工作台和涂装页展示约 2 万三角面的机体。用 L／R 转动模型，可以看清肩甲检修盖、胸口散热片、底盘油封和铜扣。实战中，第一次扣除耐久的命中会在受击侧留下战损，耐久越低，露底金属和焦痕越明显。耐久低于三分之一时机体冒烟，护盾完全吸收的攻击不会留下新伤痕。
+
+每张地图各有两块带铜扣的可破坏掩体。普通射击、近战和攻击型大招都能破坏它们。掩体先出现裂缝，随后碎开；此时可以穿过残骸，也可以从打开的射界打击后方机甲。打碎的掩体在本场内持续开放。
+
+视线被挡住时，AI 会沿箱角或立柱寻找可通行的路线。连续两排掩体之间，它会先走到下一处转角，再找适合当前武装射程的开口；燃料充裕且前方直路足够长时会冲刺。
+
 ## 战力与评级
 
 大招基础威力：海墙截击 210，猎隼分袭每架 66（首轮三架共 198），断层贯射点按 220／满蓄 396，深锚震击 250。实际伤害受装甲、格挡与连击衰减影响。
@@ -82,7 +92,9 @@
 
 ## 安装与本地运行
 
-`dist/` 中的两个 `.gzl` 分别用于 Gizlet OS ARM64 与浏览器，共用同目录 `.gzla` 资源包。安装或转移时应保留共享资源包。从最终包展开的 `dist/web/` 可直接用本机 HTTP 服务游玩：
+游戏提供 Gizlet OS、浏览器和 macOS 原生包，共用同目录的 `com.reasno.mech-designer-assets-game.gzla`。在「关于本机」中看到 Apple 芯片时选 `aarch64-apple-darwin-full.gzl`，看到 Intel 处理器时选 `x86_64-apple-darwin-full.gzl`。转移安装包时请同时携带共享资源包。
+
+从浏览器包展开的 `dist/web/` 可直接用本机 HTTP 服务游玩：
 
 ```sh
 python3 -m http.server 4189 --bind 127.0.0.1 --directory dist/web
@@ -92,13 +104,36 @@ python3 -m http.server 4189 --bind 127.0.0.1 --directory dist/web
 
 ## 构建与美术源文件
 
-Rust 2024、raylib 6.0、gizlet-device-input v2.3.0；逻辑以 60 Hz 固定步长推进。构建需要 Rust 对应目标、Python 3.11+、CMake。掌机使用 Zig 0.15.2 和 Runtime 1 的 ARM64 raylib；浏览器使用 Emscripten。构建缓存由 `MECH_CACHE` 指定，默认放在系统临时目录。
+Rust 2024、raylib 6.0、gizlet-device-input v2.4.0；逻辑以 60 Hz 固定步长推进。构建需要 Rust 对应目标、Python 3.11+、CMake。掌机使用 Zig 0.15.2 和 Runtime 1 的 ARM64 raylib；浏览器使用 Emscripten。构建缓存由 `MECH_CACHE` 指定，默认放在系统临时目录。
+
+在装有 Xcode Command Line Tools 的 Mac 上构建两个原生包：
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+export MECH_DIST="$PWD/dist/macos"
+scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin
+```
+
+每个包的入口为 `bin/mech-designer`，图像、模型和音频挂载到应用目录下的 `assets/`。常规启动使用当前 Gizlet 配置的键盘或手柄，失焦时暂停对战。自动化运行可设置 `GIZLET_BACKGROUND_MODE=1`：窗口置于后台，受其他窗口遮挡时仍继续模拟。设置 `GIZLET_VIRTUAL_INPUT` 指向官方 SDK 写入的 136 字节 GZVI v1 状态文件，也会开启后台模式，并独占该文件提供的逻辑输入。存档位于 `GIZLET_SAVE_DIR`。在有活动显示器的 Mac 上运行 `scripts/test-macos.sh` 可从成品包验证后台对战；Apple 芯片运行 Intel 验证需要 Rosetta。
+
+要在本机直接试玩，在含两个 Mac 包和共享资源包的目录执行：
+
+```sh
+target=x86_64-apple-darwin
+if [ "$(uname -m)" = arm64 ]; then target=aarch64-apple-darwin; fi
+mkdir -p MechDesigner/assets
+unzip -oq *-"$target"-full.gzl -d MechDesigner
+unzip -oq *-assets-game.gzla -d MechDesigner/assets
+./MechDesigner/bin/mech-designer
+```
+
+构建掌机与浏览器包：
 
 ```sh
 scripts/dev.sh test
 GIZLET_RAYLIB_LIB=/path/to/runtime-raylib scripts/arm.sh
 EMSCRIPTEN_ROOT=/path/to/emscripten scripts/web.sh
-python3 scripts/pack.py all
+scripts/dev.sh package
 python3 scripts/pack.py verify
 python3 scripts/pack.py install-web
 ```
@@ -110,6 +145,8 @@ blender -b --factory-startup --python-exit-code 1 -P scripts/export-models.py --
 python3 scripts/prepare-art.py
 blender -b --factory-startup --python-exit-code 1 -P scripts/export-models.py -- paint
 blender -b --factory-startup --python-exit-code 1 -P scripts/export-models.py -- lod
+blender -b --factory-startup --python-exit-code 1 -P scripts/export-models.py -- studio
+python3 scripts/armor-wear.py
 python3 scripts/prepare-fonts.py /path/to/runtime/share/fonts
 python3 scripts/make-audio.py
 ```
@@ -120,6 +157,6 @@ python3 scripts/make-audio.py
 
 ## 发布
 
-推送到 `main` 时，GitHub Actions 从源码构建掌机与浏览器包、校验资源并运行成品手柄和武装试射测试；通过后发布 GitHub 预发行版，并同步到 Gizlet 商店的 dev 频道。仓库中维护基础版本号，开发版的 `-dev.N` 由工作流生成。
+推送到 `main` 时，GitHub Actions 构建掌机、浏览器、Apple 芯片与 Intel Mac 四个包，核对共享资源，并运行浏览器手柄、武装试射与 Apple 芯片后台对战测试。通过后发布 GitHub 预发行版，并同步到 Gizlet 商店的 dev 频道。仓库中维护基础版本号，开发版的 `-dev.N` 由工作流生成。
 
-在 `main` 的提交上推送 `vX.Y.Z` 标签即发布对应正式版：工作流按标签版本重新构建、测试与审计双端包，创建 GitHub 正式发行版并同步到 Gizlet 商店稳定频道；标签必须指向 `main` 历史中的提交。原创代码和素材的使用范围见 `LICENSE`。
+在 `main` 的提交上推送 `vX.Y.Z` 标签即发布对应正式版：工作流按标签版本构建、测试与审计各平台包，创建 GitHub 正式发行版并同步到 Gizlet 商店稳定频道；标签必须指向 `main` 历史中的提交。原创代码和素材的使用范围见 `LICENSE`。

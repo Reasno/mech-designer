@@ -3,12 +3,13 @@ var Module = {
     canvas: document.querySelector("canvas"),
     arguments: query.has("playtest") ? [
         "--playtest",
+        ...(query.has("cover") ? ["--playtest-cover"] : []),
         ...(query.has("baseline") ? ["--baseline"] : []),
         ...(query.has("reward") ? ["--playtest-s"] : []),
         ...(query.has("spectate") ? ["--playtest-spectate"] : []),
         ...["bench", "burst", "finish"].flatMap(key => {
             const n = query.get(key);
-            if (!(key === "finish" ? /^[0-3]$/ : /^[0-2]$/).test(n ?? "")) return [];
+            if (!(key === "burst" ? /^[0-2]$/ : /^[0-3]$/).test(n ?? "")) return [];
             return [`--${key === "bench" ? key : "playtest-" + key}=${n}`];
         }),
     ] : [],
