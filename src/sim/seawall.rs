@@ -81,36 +81,40 @@ mod tests {
         assert!(b.bots[0].shield_counter_ready());
     }
     #[test]
-    fn solo_shield_spends_one_block_for_space_or_for_ranged_damage() {
-        let mut rows = Vec::new();
-        for bash in [false, true] {
-            let mut b = duel();
-            let hp = b.bots[0].hp;
-            let target = b.bots[1].hp;
-            let z = b.bots[1].z;
-            block(&mut b);
-            b.advance(Some(input(true, bash)));
-            ticks(&mut b, input(true, false), 28);
-            let push = b.bots[1].z - z;
-            rows.push((hp - b.bots[0].hp, target - b.bots[1].hp, push));
-            if bash {
-                assert_eq!(b.bots[0].counter, 0.);
-                assert!(push > 0.85 && b.bots[1].hp < target);
-                b.advance(Some(input(true, true)));
-                assert_ne!(b.bots[0].act, Action::ShieldBash);
-            } else {
-                assert_eq!(push, 0.);
-                assert_eq!(target, b.bots[1].hp);
-                b.advance(Some(Cmd {
-                    shoot: true,
-                    ..Default::default()
-                }));
-                assert!(b.shots[0].damage > b.bots[0].d.p(3).n("damage"));
-                assert_eq!(b.bots[0].counter, 0.);
-            }
-        }
-        assert_eq!(rows[0].0, rows[1].0);
-        println!("solo (defender HP lost, opponent HP lost, displacement H): {rows:?}");
+    fn solo_shield_spends_one_block_for_auto_shove_or_ranged_shot() {
+        // Close, visible foe: the counter auto-shoves without a melee press.
+        let mut b = duel();
+        let hp = b.bots[0].hp;
+        let target = b.bots[1].hp;
+        let z = b.bots[1].z;
+        block(&mut b);
+        b.advance(Some(input(true, false)));
+        assert_eq!(b.bots[0].act, Action::ShieldBash);
+        ticks(&mut b, input(true, false), 28);
+        let push = b.bots[1].z - z;
+        assert_eq!(b.bots[0].counter, 0.);
+        assert!(push > 0.85 && b.bots[1].hp < target);
+        // The same block cannot fund a second shove.
+        b.advance(Some(input(true, true)));
+        assert_ne!(b.bots[0].act, Action::ShieldBash);
+        assert_eq!(b.bots[0].hp, hp);
+
+        // Foe outside the auto range: hold guard, keep the counter, and spend
+        // it on the boosted shot instead of an empty shove.
+        let mut b = duel();
+        b.bots[1].z = 4.;
+        let target = b.bots[1].hp;
+        block(&mut b);
+        b.advance(Some(input(true, false)));
+        assert_ne!(b.bots[0].act, Action::ShieldBash);
+        assert!(b.bots[0].shield_counter_ready());
+        b.advance(Some(Cmd {
+            shoot: true,
+            ..Default::default()
+        }));
+        assert!(b.shots[0].damage > b.bots[0].d.p(3).n("damage"));
+        assert_eq!(b.bots[0].counter, 0.);
+        assert_eq!(b.bots[1].hp, target);
     }
     #[test]
     fn only_a_successful_front_block_opens_the_shove() {

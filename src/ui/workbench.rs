@@ -369,7 +369,7 @@ impl Ui {
         self.rect(484, 200, 126, 1, SEAM);
         if g.slot < 3 {
             let (title, first, second) = [
-                [("侧面测距","绕侧保持视线","提前瞄准敌机"),("穿侧急停","绕过敌机换侧","松杆急停转身"),("交替走射","交替主射副射","另一侧提前回位"),("高肩撞击","冲刺右肩擦敌","将敌顶离原位"),("盾压反推","@l1@ 正面挡重击","持盾按 @x@ 顶开"),("配重驻守","原地站稳抗击退","起步先提配重")],
+                [("侧面测距","绕侧保持视线","提前瞄准敌机"),("穿侧急停","绕过敌机换侧","松杆急停转身"),("交替走射","交替主射副射","另一侧提前回位"),("高肩撞击","冲刺右肩擦敌","将敌顶离原位"),("盾压反推","@l1@ 正面挡重击","近身自动顶开"),("配重驻守","原地站稳抗击退","起步先提配重")],
                 [("滑刃","侧步后继续滑行","提前留出空位"),("滚轮","同向滚动加速","急转损失速度"),("踏停","松杆立刻停步","适合掩体边缘"),("弹跃","着地瞬间再按 @b@","可接一次高跳"),("履带","停稳快速转向","反向须先刹停"),("浮行","离台缓慢滑落","按住 @l1@ 快降")],
                 [("短推","双击 @b@ 短冲","迅速恢复操作"),("快充","落地停步松开 @b@","静止回充更快"),("折向","冲刺中横推摇杆","可折向一次"),("悬停","升空后松开 @b@","耗能短暂停高"),("双脉","冲刺后再按 @b@","接出第二拍"),("巡航","双击并按住 @b@","持续耗能加速")],
             ][g.slot][g.candidate];
@@ -381,12 +381,23 @@ impl Ui {
                 .iter()
                 .enumerate()
             {
-                let y = 208 + i as i32 * 52;
-                self.txt(484, y, &format!("{key}  {}", p.txt(action)), 2, PORCELAIN);
+                // Two weapon blocks plus the effect hint must fit inside the
+                // right shelf (101..316), so the block pitch is 46 rather than 52.
+                let y = 204 + i as i32 * 46;
+                // Fit inside the shelf width: the keyboard label ("Space") is
+                // wider than the pad glyph and must not push the move name out.
+                self.text_in_width(
+                    484,
+                    y,
+                    &format!("{key}  {}", p.txt(action)),
+                    2,
+                    PORCELAIN,
+                    Some(127),
+                );
                 self.txt(484, y + 22, &format!("冷却 {:.2}s", p.n(cd)), 0, SILVER);
             }
             let hint = ["定身 1.15 秒","附近友机 +25%","敌速降至 38%","下次命中 +40%","附近友机盾 64","两波共 140"][g.candidate];
-            self.txt(484, 312, hint, 0, SILVER);
+            self.text_in_width(484, 294, hint, 0, SILVER, Some(127));
         } else if g.slot == 4 {
             self.centered(320, 80, "大招预览", 0, SILVER);
             self.rect(186, 110, 268, 1, SEAM);
@@ -400,9 +411,9 @@ impl Ui {
                     .nth(5)
                     .map_or((effect, ""), |(i, _)| effect.split_at(i))
             });
-            self.txt(484, 252, first, 0, PORCELAIN);
+            self.text_in_width(484, 252, first, 0, PORCELAIN, Some(127));
             if !second.is_empty() {
-                self.txt(484, 277, second, 0, SILVER);
+                self.text_in_width(484, 277, second, 0, SILVER, Some(127));
             }
         }
         self.bench_shelf(17, 372, 606, 62);

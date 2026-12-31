@@ -38,6 +38,9 @@ const COUNTER_DAMAGE: f32 = 1.30;
 /// Tapping guard just before impact opens a short parry window. Holding guard
 /// keeps the ordinary chip-damage block; the edge is what makes parry skillful.
 const PARRY_WINDOW: f32 = 0.20;
+/// A ready shield counter auto-shoves only when the locked foe is this close
+/// and visible; the committed bash still closes the gap during its wind-up.
+const SHIELD_AUTO_RANGE: f32 = 2.15;
 
 struct CombatStyle {
     step_cost: f32,
@@ -387,12 +390,13 @@ impl Bot {
         !self.hot && self.hold <= span * DEFENSE_TAIL
             && self.landing_overlap <= self.land_span * DEFENSE_TAIL
     }
+    /// HUD label for committed movement staggers only. Weapon recovery tails
+    /// (sub-weapon and burst) are intentionally not surfaced: the recovery
+    /// itself still runs and gates actions via `recovery_can_cancel`.
     pub fn recovery_label(&self) -> Option<&'static str> {
         match self.act {
             Action::Takeoff => Some("起飞硬直"),
             Action::Land => Some("落地硬直"),
-            Action::Sub if self.hold <= self.shot_recovery(true) => Some("副武装后摇"),
-            Action::SkillRecover => Some("大招后摇"),
             _ => None,
         }
     }
@@ -1032,7 +1036,7 @@ impl Battle {
             .any(|s| s.target == i && s.wait <= 0. && (s.p[0] - b.x).hypot(s.p[2] - b.z) < 3.);
         let style = b.style();
         let step = threat && clock % 32 < 12 && !b.hot && b.fuel >= style.step_cost + 7.;
-        let answer_close = b.shield_counter_ready() && sight && d < 2.15;
+        let answer_close = b.shield_counter_ready() && sight && d < SHIELD_AUTO_RANGE;
         let guard = answer_close || !step
             && threat
             && b.counter <= 0.
@@ -1475,11 +1479,18 @@ impl Battle {
             }
             b.phase += b.vx.hypot(b.vz) * DT * 4.;
             b.guard &= b.act == Action::Idle;
-            // The two conversions spend the same counter. Held melee cannot
-            // automatically cash a new block before the player sees it.
+            // The two conversions spend the same counter. The player can cash
+            // it with a melee press, or it auto-fires while still guarding a
+            // close, visible foe; AI keeps its own decision input.
             let manual = i == 0 && player.is_some() && !self.spectate;
-            let shield_answer = b.guard && !guard_cancel && b.shield_counter_ready() && c.melee
-                && (!manual || melee_pressed);
+            let counter_close = (pt[0] - b.x).hypot(pt[2] - b.z) < SHIELD_AUTO_RANGE
+                && arena::clear(self.cover.layout(self.map), b.pos(), pt);
+            let shield_answer = b.guard && !guard_cancel && b.shield_counter_ready()
+                && if manual {
+                    melee_pressed || counter_close
+                } else {
+                    c.melee
+                };
             if hard
                 || b.act.committed()
                 || (b.guard && !shield_answer)

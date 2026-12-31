@@ -224,7 +224,7 @@ impl Ui {
         } else if me.act == Action::GuardBreak && me.alive() {
             "防御崩溃".to_string()
         } else if me.shield_counter_ready() {
-            "持盾 @x@ 顶开".to_string()
+            "盾反就绪".to_string()
         } else if control_root {
             control_label.clone()
         } else if control_slow {

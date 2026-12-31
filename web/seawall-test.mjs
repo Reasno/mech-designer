@@ -18,12 +18,11 @@ try {
   await page.screenshot({path:path.join(out,'seawall-workbench.png')});
   await tap('KeyU');await at('Fight');assert.equal(await page.evaluate(()=>mechState.bots),2);
   await page.keyboard.down('KeyQ');
-  await page.waitForFunction(()=>mechState.shieldCounter && mechState.guarding);
   const before=await page.evaluate(()=>({hp:mechState.targetHp,z:mechState.slots[1].z}));
   await page.screenshot({path:path.join(out,'seawall-block.png')});
-  await page.keyboard.down('KeyI');await page.waitForFunction(()=>mechState.action==='ShieldBash');
-  await page.keyboard.up('KeyI');await page.keyboard.up('KeyQ');
-  await page.waitForFunction(hp=>mechState.targetHp<hp,before.hp);
+  // A close foe auto-fires the shove while guard is held; no melee key is needed.
+  await page.waitForFunction(hp=>mechState.targetHp<hp,before.hp,{timeout:30000});
+  await page.keyboard.up('KeyQ');
   await page.screenshot({path:path.join(out,'seawall-push.png')});
   await page.waitForFunction(()=>mechState.action==='Idle');
   const after=await page.evaluate(()=>({hp:mechState.targetHp,z:mechState.slots[1].z}));
