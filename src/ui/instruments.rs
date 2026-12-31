@@ -155,10 +155,16 @@ impl Ui {
                     self.centered(x + 122, 65, &bot.d.name, 0, if bot.team == 0 { JADE } else { PEACH });
                 }
             }
-            if let Some(label) = b.bots[me.target].recovery_label() {
-                self.rect(475, 91, 144, 22, DEEP);
-                self.centered(547, 92, label, 0, PEACH);
-            }
+        }
+        let target = &b.bots[me.target];
+        let height_effect = ((mech_designer::sim::height_firepower(me.y - target.y) - 1.) * 100.).round() as i32;
+        if let Some(label) = target.recovery_label() {
+            self.rect(475, 91, 144, 22, DEEP);
+            self.centered(547, 92, label, 0, PEACH);
+        } else if height_effect != 0 && target.alive() && me.alive() {
+            let label = if height_effect > 0 { "高位火力" } else { "仰射火力" };
+            self.rect(475, 91, 144, 22, DEEP);
+            self.centered(547, 92, &format!("{label} {height_effect:+}%"), 0, if height_effect > 0 { JADE } else { PEACH });
         }
         let hp = me.hp.max(0) as f32 / me.max as f32;
         self.txt(15, 375, "耐久", 0, INK);
@@ -223,6 +229,10 @@ impl Ui {
             format!("增伤 {:.1}s",me.rally)
         } else if me.act == Action::GuardBreak && me.alive() {
             "防御崩溃".to_string()
+        } else if me.shoulder_striking() {
+            "铁肩撞击".to_string()
+        } else if me.grapple_owner().is_some() {
+            "钩索牵引".to_string()
         } else if me.shield_counter_ready() {
             "盾反就绪".to_string()
         } else if control_root {
@@ -246,7 +256,7 @@ impl Ui {
         } else if me.hot {
             "喷射过热".to_string()
         } else if me.overdrive > 0. {
-            "堆芯超频中".to_string()
+            format!("命中返还冷却 {:.1}s", me.overdrive)
         } else if me.meter >= 100. {
             format!("@select@  {}觉醒就绪", me.d.burst_kind().name())
         } else if spectator {

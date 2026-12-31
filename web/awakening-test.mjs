@@ -29,7 +29,7 @@ try {
                 snapshot = s;
                 if (s.page !== 'Fight') return;
                 const shots = globalThis.awakeningShots;
-                const key = s.burstTime > 5.87 ? 'start'
+                const key = s.burstTime > 7.87 ? 'start'
                     : s.burstTime > 0.8 && s.burstTime < 3.7 ? 'active'
                     : s.burstTime === 0 && shots.active ? 'end' : null;
                 if (key && !shots[key]) {
@@ -50,8 +50,8 @@ try {
         await page.keyboard.up('KeyO');
         await page.waitForFunction(() => Boolean(awakeningShots.end), null, { timeout: 30000 });
         const { start, active, end } = await page.evaluate(() => awakeningShots);
-        assert.ok(start.time > 5.87 && active.time > 0 && end.time === 0);
-        assert.ok(end.tick - start.tick >= 350 && end.tick - start.tick <= 363, 'six seconds of simulated play');
+        assert.ok(start.time > 7.87 && active.time > 0 && end.time === 0);
+        assert.ok(end.tick - start.tick >= 470 && end.tick - start.tick <= 483, 'eight seconds of simulated play');
         for (const [key, shot] of Object.entries({ start, active, end })) {
             await fs.writeFile(path.join(out, `awakening-${preset}-${key}.png`), Buffer.from(shot.image.split(',')[1], 'base64'));
         }

@@ -8,13 +8,16 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 TRIM = (1, 0, 2, 3, 5, 4)
 VIEWS = ((0, 0), (90, 0), (37, 18), (-145, 18))
-items = sum(json.loads((ROOT/'assets/data/parts.json').read_text())['slots'][:4], [])
+slots = json.loads((ROOT/'assets/data/parts.json').read_text())['slots'][:4]
+items = sum(slots, [])
+part_count = len(items)
+mesh_count = part_count + len(TRIM)
 
 def raw_meshes(filename):
     data = (ROOT/'assets/models'/filename).read_bytes()
-    assert data[:8] == b'MDK1' + struct.pack('<I', 30)
+    assert data[:8] == b'MDK1' + struct.pack('<I', mesh_count)
     pos, all_parts = 8, []
-    for _ in range(30):
+    for _ in range(mesh_count):
         groups, pos = data[pos], pos+1
         verts = []
         for _ in range(groups):
@@ -28,7 +31,8 @@ def raw_meshes(filename):
 
 def meshes(filename):
     all_parts = raw_meshes(filename)
-    return [np.concatenate([m,all_parts[24+TRIM[i]]]) if i<6 else m for i,m in enumerate(all_parts[:24])]
+    return [np.concatenate([m,all_parts[part_count+TRIM[i]]]) if i<len(TRIM) else m
+            for i,m in enumerate(all_parts[:part_count])]
 
 def render(mesh, yaw, pitch, size=112):
     y, p = map(math.radians, (yaw, pitch))
@@ -49,22 +53,25 @@ def font(n):
     return ImageFont.truetype(str(ROOT/'assets/fonts/GizletSans-Bold.ttf'), n)
 
 def sheet(images):
-    out=Image.new('RGB',(1456,915),'#15262b');d=ImageDraw.Draw(out)
+    out=Image.new('RGB',(max(map(len, slots))*232+64,915),'#15262b');d=ImageDraw.Draw(out)
     d.text((36,21),'机甲设计师   /   部件图鉴',font=font(37),fill='#f4ead1')
-    d.text((38,80),'24 件装配部件     ·     前斜 / 侧面     ·     同色模型',font=font(19),fill='#a2c6c0')
-    for i,row in enumerate(images):
-        col, band=i%6,i//6;x=36+col*232;y=134+band*190
-        d.text((x,y),['核心','底盘','动力','武装'][band]+'   /   0'+str(col+1),font=font(15),fill='#dcb17a')
-        for j,k in enumerate((2,1)):
-            clay=row[k].convert('RGB');out.paste(clay,(x+108*j,y+23),row[k].point(lambda n:255 if n else 0))
-        d.text((x,y+140),items[i]['name'],font=font(23),fill='#f2ebdb')
+    d.text((38,80),f'{part_count} 件装配部件     ·     前斜 / 侧面     ·     同色模型',font=font(19),fill='#a2c6c0')
+    offset = 0
+    for band, slot in enumerate(slots):
+        for col, part in enumerate(slot):
+            row=images[offset+col];x=36+col*232;y=134+band*190
+            d.text((x,y),['核心','底盘','动力','武装'][band]+'   /   0'+str(col+1),font=font(15),fill='#dcb17a')
+            for j,k in enumerate((2,1)):
+                clay=row[k].convert('RGB');out.paste(clay,(x+108*j,y+23),row[k].point(lambda n:255 if n else 0))
+            d.text((x,y+140),part['name'],font=font(23),fill='#f2ebdb')
+        offset += len(slot)
     out.save(ROOT/'previews/part-profiles.png')
 
 def main():
-    pairs=list(combinations(range(24),2))
+    pairs=list(combinations(range(part_count),2))
     records=[{'parts':[items[i]['id'],items[j]['id']], 'iou':[]} for i,j in pairs]
     raw_names=[p['id'] for p in items]+['trim:'+items[TRIM.index(i)]['id'] for i in range(6)]
-    raw_pairs=list(combinations(range(30),2))
+    raw_pairs=list(combinations(range(mesh_count),2))
     raw_records=[{'parts':[raw_names[i],raw_names[j]],'iou':[]} for i,j in raw_pairs]
     for level,file in enumerate(['parts.bin','parts-lod1.bin','parts-lod2.bin']):
         pictures=[[render(mesh,*v) for v in VIEWS] for mesh in meshes(file)]
@@ -74,7 +81,7 @@ def main():
             score=np.mean([(a & b).sum()/(a | b).sum() for a,b in zip(masks[i],masks[j])])
             r['iou'].append(round(float(score),4))
         raw=raw_meshes(file)
-        for i in list(range(6))+list(range(24,30)):
+        for i in list(range(len(TRIM)))+list(range(part_count,mesh_count)):
             views=[np.asarray(render(raw[i],*v))>0 for v in VIEWS]
             if i<6:masks[i]=views
             else:masks.append(views)

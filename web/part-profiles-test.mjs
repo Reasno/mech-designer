@@ -18,21 +18,46 @@ try {
         if(slot)await tap('ArrowDown');
         await tap('Enter');await at('Parts');
         const seen=new Set();
-        for(let n=0;n<6;n++){
+        const count=slot===3?7:6;
+        for(let n=0;n<count;n++){
             const id=await page.evaluate(slot=>mechState.visual[slot],slot);
             assert(!seen.has(id));seen.add(id);
             await page.screenshot({path:out+'/slot-'+slot+'-'+id+'.png'});
             await tap('KeyU');await at('Fight');
+            if(slot===0 && id===3){
+                await page.keyboard.down('ArrowUp');
+                await page.waitForFunction(()=>mechState.distance<1.8);
+                await page.keyboard.down('KeyJ');
+                await page.waitForFunction(()=>mechState.action==='Takeoff');
+                await page.keyboard.up('KeyJ');
+                const frame=await page.evaluate(()=>mechState.frame);
+                await page.waitForFunction(f=>mechState.frame>=f+2,frame);
+                await page.keyboard.down('KeyJ');
+                await page.waitForFunction(()=>mechState.meleeStep===4 && mechState.targetHp<560);
+                await page.keyboard.up('ArrowUp');
+                await page.keyboard.up('KeyJ');
+                await page.screenshot({path:out+'/shoulder-impact.png'});
+                await page.waitForFunction(()=>mechState.action==='Idle');
+            }
+            if(slot===0 && id===0){
+                await page.keyboard.down('KeyJ');
+                await page.waitForFunction(()=>mechState.firepower>=1.24);
+                await page.screenshot({path:out+'/high-ground.png'});
+                await page.keyboard.up('KeyJ');
+                await page.waitForFunction(()=>mechState.action==='Idle' && mechState.firepower===1);
+            }
             const start=await page.evaluate(()=>mechState.pos);
-            await page.keyboard.down('ArrowRight');await page.waitForTimeout(300);await page.keyboard.up('ArrowRight');
-            assert(Math.hypot(...(await page.evaluate(()=>mechState.pos)).map((v,k)=>v-start[k]))>0.15);
+            await page.keyboard.down('ArrowRight');
+            try{
+                await page.waitForFunction(p=>Math.hypot(...mechState.pos.map((v,k)=>v-p[k]))>0.15,start,{timeout:4000});
+            }finally{await page.keyboard.up('ArrowRight');}
             await tap('KeyP');await at('Parts');
             assert.equal(await page.evaluate(slot=>mechState.visual[slot],slot),id);
             await tap('ArrowDown');
         }
         await tap('KeyJ');await at('Desk');
         assert.deepEqual(await page.evaluate(()=>mechState.visual),initial);
-        console.log('PASS slot',slot,'six trials, return and cancel');
+        console.log('PASS slot',slot,count,'trials, return and cancel');
     }
     assert.deepEqual(errors,[]);
 } finally {await browser.close();}

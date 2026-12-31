@@ -83,7 +83,7 @@ def face_detail(objects,slot,index):
             tube('Cap slot',(x-.012,y-.032,z-.005),(x+.012,y-.032,z+.005),.003,.003,1,g,6)
 
 for slot,key in enumerate(keys):
-    for index in range(6):
+    for index in range(counts[slot]):
         source=bpy.data.collections['COL_'+key+str(index)]
         cur=col('Studio_'+key+str(index));studio.children.link(cur)
         original=list(source.objects)

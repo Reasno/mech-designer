@@ -21,6 +21,9 @@ pub(super) struct Equipment {
     pub brake: f32,
     pub last_gun: Option<bool>,
     pub ram: bool,
+    pub tether: Option<(usize, f32)>,
+    pub hook_follow: Option<(usize, u32)>,
+    pub hook_recover_until: u32,
     pub guard_engaged: bool,
     pub parry: f32,
     // Persistent AI movement memory; reset with the loadout on respawn.
@@ -36,6 +39,12 @@ pub(super) struct Equipment {
     pub ai_waypoint: Option<([f32; 2], usize, u32)>,
 }
 impl Bot {
+    pub fn shoulder_striking(&self) -> bool {
+        self.act == Action::Melee && self.melee_step == SHOULDER_BEAT
+    }
+    pub fn grapple_owner(&self) -> Option<usize> {
+        self.equipment.tether.map(|(owner, _)| owner)
+    }
     pub fn survey_lock(&self) -> bool {
         self.d.parts[0] == 0 && self.equipment.flank >= 0.20
     }

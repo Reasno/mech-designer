@@ -9,12 +9,13 @@ F=lambda n:ImageFont.truetype(str(R/'assets/fonts/GizletSans-Bold.ttf'),n)
 def load(key):return json.loads((raw/key/'frames.json').read_text())
 def frame(key,n):return Image.open(raw/key/f'{n:04}.jpg').convert('RGB')
 ink='#f6eede';green='#92ddd0';gold='#ddb282';blue='#162c32'
-sheet=Image.new('RGB',(1528,916),blue);d=ImageDraw.Draw(sheet)
-d.rectangle((0,0,1528,6),fill=gold);d.text((25,15),'机甲设计师   /   六件武装试射',font=F(37),fill=ink)
-d.text((1197,27),'ARMORY    /    01 — 06',font=F(24),fill=green)
+sheet=Image.new('RGB',(1528,90+413*math.ceil(len(data)/3)),blue);d=ImageDraw.Draw(sheet)
+d.rectangle((0,0,1528,6),fill=gold);d.text((25,15),'机甲设计师   /   武装试射',font=F(37),fill=ink)
+d.text((1197,27),f'ARMORY    /    01 — {len(data):02d}',font=F(24),fill=green)
 def chosen(key,k):
     seq=load(key)
     if k==4:return next(i for i,s in enumerate(seq) if s['disc']=='return')+1
+    if k==6:return next(i for i,s in enumerate(seq) if s['tether'])
     alt=k in [0,3];born=sorted(set(t for s in seq for w,a,t in s['releases'] if w==k and a==alt))
     offset=[5,5,5,4,0,5][k];target=born[min(len(born)-1,1 if k in (1,3) else 0)]+offset
     return min(range(len(seq)),key=lambda n:abs(seq[n]['tick']-target))
@@ -24,7 +25,7 @@ for k,a in enumerate(data):
     d.text((x,y+367),f'0{k+1}   '+a['name'],font=F(24),fill=ink)
     d.text((x+225,y+372),'A  '+a['main']+'   /   R1  '+a['alt'],font=F(17),fill=green)
 sheet.save(out/'league-weapons.jpg',quality=94,subsampling=0)
-sequence=['match']+[f'arm-{i}' for i in range(6)]+['return','cut'];hz=22050;fps=30
+sequence=['match']+[f'arm-{i}' for i in range(len(data))]+['return','cut'];hz=22050;fps=30
 timeline=[];events=[]
 for key in sequence:
     seq=load(key);start=seq[0]['tick'];end=seq[-1]['tick'];section=len(timeline)/fps
@@ -33,10 +34,10 @@ for key in sequence:
     for s in seq:
         for id,alt,t in s['releases']:
             e=('s',id,alt,t)
-            if t>=start and e not in seen:events.append((section+(t-start)/60,f'emitter-{id}',.8 if alt else 1.,.80));seen.add(e)
+            if t>=start and e not in seen:events.append((section+(t-start)/60,f'emitter-{min(id,5)}',.8 if alt else 1.,.80));seen.add(e)
         for kind,t in s['contacts']:
             e=('h',kind,t)
-            if t>=start and e not in seen:events.append((section+(t-start)/60,{'Hit':'contact','Break':'break','Block':'parry'}[kind],1.,.66));seen.add(e)
+            if t>=start and e not in seen:events.append((section+(t-start)/60,{'Break':'break','Block':'parry','Parry':'parry'}.get(kind,'contact'),1.,.66));seen.add(e)
         if s['action']=='Melee' and prev!='Melee':events.append((section+(s['tick']-start)/60,'saber',1.,.77))
         prev=s['action']
     n=0

@@ -7,7 +7,7 @@ try{
  const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1});let errs=[];page.on('pageerror',e=>errs.push(e.message));
  await page.addInitScript(()=>{let state;Object.defineProperty(window,'mechState',{get:()=>state,set:s=>{
      state=s;if(!window.reel||s.page!=='Fight'||s.tick-window.lastTick<2||window.reel.length>260)return;
-     window.lastTick=s.tick;window.reel.push({tick:s.tick,action:s.action,meleeStep:s.meleeStep,targetAction:s.targetAction,distance:s.distance,disc:s.disc,hp:s.targetHp,releases:s.releases,contacts:s.contacts,pic:document.querySelector('canvas').toDataURL('image/jpeg',.94)});
+     window.lastTick=s.tick;window.reel.push({tick:s.tick,action:s.action,meleeStep:s.meleeStep,targetAction:s.targetAction,distance:s.distance,tether:s.tether,disc:s.disc,hp:s.targetHp,releases:s.releases,contacts:s.contacts,pic:document.querySelector('canvas').toDataURL('image/jpeg',.94)});
  }})});
  const tap=async k=>{await page.keyboard.down(k);await page.waitForTimeout(82);await page.keyboard.up(k);await page.waitForTimeout(90)};
  const at=async pg=>page.waitForFunction(p=>window.mechState?.page===p,pg,{timeout:20000});
@@ -23,10 +23,10 @@ try{
     await page.screenshot({path:path.join(out,'brief-'+map+'.png')});await tap('KeyJ');await at('Desk');
     await page.screenshot({path:path.join(out,'bench.png')});for(let j=0;j<3;j++)await tap('ArrowDown');await tap('Enter');await at('Parts');
  };
- for(let k=0;k<6;k++){
-    if(k%2===0)await setup([0,1,2][k/2]);
+ for(let k=0;k<7;k++){
+    if(k%2===0)await setup([0,1,2,0][k/2]);
     const selected=()=>page.evaluate(()=>mechState.visual[3]);
-    for(let j=0;j<6 && await selected()!==k;j++){
+    for(let j=0;j<7 && await selected()!==k;j++){
         const before=await selected();
         await page.keyboard.down('ArrowDown');
         try{
@@ -43,10 +43,17 @@ try{
     const effects=await page.evaluate(()=>({rally:mechState.rally,breach:mechState.targetBreach,shield:mechState.shield}));
     if(k===1)assert(effects.rally>0,'R1 rally on caster');
     if(k===3)assert(effects.breach>0,'R1 paints the target');
-    if(k===4)assert.equal(effects.shield,64,'R1 overshield');
+    if(k===4)assert(Math.abs(effects.shield-51.2)<0.1,'light-core R1 overshield');
     const frames=await done('arm-'+k);let releases=frames.flatMap(s=>s.releases);
     assert(releases.some(([id,alt])=>id===k&&!alt),'main '+k);assert(releases.some(([id,alt])=>id===k&&alt),'alt '+k);
     assert(frames.some(s=>s.contacts.some(([kind,born])=>kind==='Hit'&&s.tick-born<=3)&&s.targetAction==='Stagger'),'shot staggers target '+k);
+    if(k===6){
+        assert(frames.some(s=>s.tether),'hook connects the two mechs');
+        assert(frames[0].distance-frames.at(-1).distance>4.1,'hook closes the gap');
+        const active=frames.findIndex(s=>s.tether && s.distance>3);
+        assert(active>=0,'visible cable during the pull');
+        await fs.copyFile(path.join(out,'arm-6',String(active).padStart(4,'0')+'.jpg'),path.join(out,'hook-pull.jpg'));
+    }
     assert.equal(frames.at(-1).targetAction,'Idle','target recovers after the volley '+k);
     console.log('weapon',k,'frames',frames.length,'hp',frames[0].hp,'->',frames.at(-1).hp);
     if(k===5) {
@@ -98,5 +105,5 @@ try{
  await ticks(18);await page.keyboard.up('KeyE');await page.keyboard.up('ArrowUp');await page.keyboard.down('ArrowRight');
  await tap('KeyZ');await ticks(39);await page.keyboard.up('ArrowRight');await page.keyboard.up('Space');await ticks(20);
  let match=await done('match');assert(match.some(s=>s.releases.length));assert.deepEqual(errs,[]);
- console.log('PASS: guard exhaustion and release, 12 weapon triggers, melee, boost and scored 2v2.');
+ console.log('PASS: guard exhaustion and release, 14 weapon triggers, hook pull, melee, boost and scored 2v2.');
 }finally{await browser.close()}

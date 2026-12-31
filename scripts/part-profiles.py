@@ -156,6 +156,24 @@ def profile(s,i):
                 x=-.304+k*.030;z=.775+j*.022
                 tube('Port ring',(x,-.092,z),(x,-.101,z),.020,.019,2,'pod',10)
                 tube('Port lens',(x,-.101,z),(x,-.103,z),.014,.014,3,'pod',10)
+    if s==3 and i==6:
+        # Recolorable shell around a side-mounted copper reel. The angular
+        # jaws are kept as individual solids so the negative space survives LOD.
+        x=-.324;g='arm'
+        shell('Grapple chassis',x,-.156,.600,.16,.215,.123,1,g)
+        shell('Grapple dorsal shell',x+.008,-.148,.654,.174,.182,.061,0,g,taper=.79)
+        shell('Grapple lower panel',x+.014,-.162,.551,.146,.188,.055,0,g,taper=.80)
+        tube('Winch spool',(x-.077,-.137,.604),(x-.144,-.137,.604),.063,.063,2,g,16)
+        for u in range(4):
+            q=x-.083-u*.016
+            tube('Winch grooves',(q,-.137,.604),(q-.003,-.137,.604),.067,.067,1 if u in (0,3) else 2,g,16)
+        tube('Cable guide',(x-.102,-.164,.577),(x-.041,-.254,.584),.015,.012,3,g,8)
+        shell('Grapple latch',x,-.272,.596,.050,.126,.047,1,g)
+        for k in (-1,1):
+            a=(x+k*.050,-.237,.607);b=(x+k*.082,-.319,.607);c=(x+k*.039,-.403,.607)
+            tube('Grapple jaw arm',a,b,.033,.028,0,g,6)
+            tube('Grapple inward tip',b,c,.028,.020,0,g,6)
+        tube('Grapple contact',(x,-.322,.597),(x,-.339,.597),.020,.014,3,g)
     if s==2 and i==1:
         for k in (-1,1):
             hoop('Side intake',(k*.158,.197,.704),(0,1,0),(0,0,1),.042,.028,.011,2)

@@ -188,11 +188,10 @@ impl Brush {
                     self.arc(c.end, r, 0.10, yaw, TAU, 24, IV, flash);
                     self.seal(add(c.end, [0., 0.12, 0.]), 0.32 * flash, yaw, col, flash);
                 }
-                4 | 5 => {
-                    let direction = if c.kind == 4 { 1. } else { -1. };
+                5 => {
                     for j in 0..3 {
                         self.arc(add(base, [0., 0.13 + j as f32 * 0.20, 0.]),
-                            0.6 + direction * (u - 0.5) * 0.54, 0.052, yaw + u,
+                            0.6 - (u - 0.5) * 0.54, 0.052, yaw + u,
                             TAU, 16, [col, IV, BR][j], flash);
                     }
                 }
@@ -373,58 +372,32 @@ impl Brush {
                 }
             }
             4 => {
-                if !c.complete() {self.arc(base,c.radius,0.035,yaw,TAU,36,col,0.72);}
-                if c.complete() {
-                    for (i, ally) in b.bots.iter().enumerate() {
-                        if i != c.owner && ally.shielding == Some(c.owner) {
-                            self.ribbon(p, ally.pos(), 0.065 * o, 0.035 * o, col, o * 0.8);
-                        }
-                    }
-                }
-                let rad = if c.complete() {
-                    1.05 + 0.9 * t
-                } else {
-                    0.40 + 0.6 * warm
+                use mech_designer::sim::{WALL_HALF_WIDTH, WALL_HEIGHT};
+                let point = |side: f32, h: f32| {
+                    add(c.end, [side * yaw.cos(), h + 0.02, -side * yaw.sin()])
                 };
-                self.arc(base, rad, 0.07, yaw, TAU, 28, col, o);
-                for j in 0..6 {
-                    let a = yaw + j as f32 * TAU / 6.;
-                    for k in 0..7 {
-                        let at = |k: usize| {
-                            let u = k as f32 / 7. * PI * 0.5;
-                            polar(base, rad * u.cos(), a, rad * u.sin())
-                        };
-                        self.ribbon(
-                            at(k),
-                            at(k + 1),
-                            0.023,
-                            0.024,
-                            if j % 2 == 0 { col } else { BR },
-                            o,
-                        );
+                if c.wall(b.tick).is_some() {
+                    let opacity = if t > 0.90 { 0.62 + 0.38 * (age * 0.7).sin().abs() } else { 1. };
+                    let border = if c.wall_hp <= 65. { 0xffb479 } else { IV };
+                    for j in 0..4 {
+                        let x = (j as f32 * 0.5 - 1.) * WALL_HALF_WIDTH;
+                        let right = x + 0.5 * WALL_HALF_WIDTH;
+                        let a = point(x, 0.);
+                        let b = point(right, 0.);
+                        let d = point(x, WALL_HEIGHT);
+                        let e = point(right, WALL_HEIGHT);
+                        self.tri(a, b, d, col, 0.22 * opacity);
+                        self.tri(d, b, e, col, 0.30 * opacity);
+                        self.ribbon(a, d, 0.031, 0.041, border, opacity);
+                        self.ribbon(d, e, 0.034, 0.034, border, opacity);
+                        self.ribbon(point(x, 0.67), point(right, 1.27), 0.019, 0.019, col, opacity);
                     }
+                    self.ribbon(point(WALL_HALF_WIDTH, 0.), point(WALL_HALF_WIDTH, WALL_HEIGHT),
+                        0.031, 0.041, border, opacity);
+                } else if !c.complete() {
+                    self.ribbon(point(-WALL_HALF_WIDTH, 0.), point(WALL_HALF_WIDTH, 0.),
+                        0.033, 0.047, col, o);
                 }
-                for j in 0..12 {
-                    let a = yaw + j as f32 * TAU / 12.;
-                    let b = a + TAU / 12.;
-                    let m = (a + b) * 0.5;
-                    let bottom = polar(base, rad, m, 0.06);
-                    let l = polar(base, rad * 0.9, a, rad * 0.34);
-                    let r = polar(base, rad * 0.9, b, rad * 0.34);
-                    let top = polar(base, rad * 0.72, m, rad * 0.65);
-                    self.tri(bottom, l, r, col, 0.16 * o);
-                    self.tri(l, r, top, IV, 0.10 * o);
-                }
-                self.arc(
-                    add(base, [0., rad * 0.59, 0.]),
-                    rad * 0.81,
-                    0.038,
-                    yaw,
-                    TAU,
-                    24,
-                    IV,
-                    o,
-                );
             }
             _ => {
                 let center = b.bots[c.owner].pos();
@@ -488,6 +461,13 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
     }
     for bot in b.bots {
         awakening::geometry(&mut pen, bot, alpha.min(1.));
+        if let Some(owner) = bot.grapple_owner() {
+            let source = &b.bots[owner];
+            let from = mech_designer::sim::emitter(source, 6);
+            let to = mix(add(bot.old, [0., 0.62, 0.]), bot.pos(), alpha);
+            pen.ribbon(from, to, 0.029, 0.024, 0x65fbd9, 0.95);
+            pen.seal(to, 0.21, b.tick as f32 * 0.11, IV, 0.9);
+        }
         if bot.alive() && bot.hp*3 < bot.max {
             let t=(b.tick as f32+alpha)/60.;
             for j in 0..3 {
@@ -511,6 +491,11 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
         );
     }
     for s in b.shots {
+        if s.kind == mech_designer::sim::HOOK_SHOT && s.age > 0. {
+            let from = mech_designer::sim::emitter(&b.bots[s.owner], 6);
+            let tip = mix(s.path.back(1), s.path.back(0), alpha);
+            pen.ribbon(from, tip, 0.022, 0.018, 0x65fbd9, 0.88);
+        }
         if s.kind==4 && s.alt && (0.52..0.95).contains(&s.age) {
             let to=b.bots[s.owner].pos();
             for j in 0..5 {
@@ -779,15 +764,7 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
                     )
                 }
             }
-            4 => stamp(
-                2,
-                add(c.source, [0., 0.12, 0.]),
-                1.7 + 0.8 * t,
-                1.32 + 0.60 * t,
-                12.,
-                col,
-                o * 0.49,
-            ),
+            4 => {}
             _ => stamp(
                 3,
                 add(b.bots[c.owner].pos(), [0., 0.08, 0.]),
@@ -847,7 +824,7 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
         }
     }
     for c in b.casts {
-        if c.interrupted {
+        if c.interrupted || c.kind == 4 {
             continue;
         }
         let age = c.age(b.tick) as f32 + alpha;

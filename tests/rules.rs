@@ -2,7 +2,7 @@ use mech_designer::{
     arena,
     flow::{Game, Key, MatchMode, Page},
     garage::Garage,
-    parts::{Design, LIVERIES, Rng},
+    parts::{DB, DESIGN_COUNT, Design, LIVERIES, Rng},
     sim::{Action, Battle, Cmd, MAX_TICKS, Outcome, restore, score},
 };
 mod support;
@@ -22,7 +22,7 @@ fn battle(duo: bool) -> Battle {
 fn catalog_is_bijective_and_assets_compose() {
     let mut lo = 9999;
     let mut hi = 0;
-    for i in 0..7776 {
+    for i in 0..DESIGN_COUNT {
         let d = Design::from_code(i);
         assert_eq!(d.code(), i);
         assert!(d.valid());
@@ -41,7 +41,9 @@ fn catalog_is_bijective_and_assets_compose() {
     ] {
         let b = std::fs::read(format!("assets/models/{file}")).unwrap();
         let (mut p, mut ts) = (8, vec![]);
-        for _ in 0..30 {
+        let count = DB.slots.iter().map(Vec::len).sum::<usize>();
+        assert_eq!(u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize, count);
+        for _ in 0..count {
             let ng = b[p];
             p += 1;
             let mut vs = 0;
@@ -55,13 +57,19 @@ fn catalog_is_bijective_and_assets_compose() {
             ts.push(vs / 3)
         }
         assert_eq!(p, b.len());
-        assert!(ts.chunks(6).map(|s| s.iter().max().unwrap()).sum::<usize>() <= limit)
+        let mut offset = 0;
+        let mixed: usize = DB.slots.iter().map(|slot| {
+            let peak = *ts[offset..offset + slot.len()].iter().max().unwrap();
+            offset += slot.len();
+            peak
+        }).sum();
+        assert!(mixed <= limit, "{file}: {mixed} > {limit}");
     }
 }
 #[test]
 fn random_uses_whole_catalog() {
     let mut r = Rng(19);
-    let mut seen = [false; 7776];
+    let mut seen = [false; DESIGN_COUNT];
     for _ in 0..150000 {
         seen[r.random().code()] = true
     }
@@ -69,7 +77,7 @@ fn random_uses_whole_catalog() {
 }
 #[test]
 fn workshop_models_fit_twenty_thousand_triangles_in_any_assembly() {
-    let mut parts=vec![vec![0;6];5];
+    let mut parts: Vec<_> = DB.slots.iter().map(|slot| vec![0; slot.len()]).collect();
     for (s,row) in parts.iter_mut().enumerate(){for (i,triangles) in row.iter_mut().enumerate(){
         let b=std::fs::read(format!("assets/models/studio-{s}-{i}.bin")).unwrap();
         assert_eq!(&b[..8],b"MDK1\x01\0\0\0");
@@ -81,7 +89,7 @@ fn workshop_models_fit_twenty_thousand_triangles_in_any_assembly() {
         }
         assert_eq!(p,b.len());assert!(*triangles>0);
     }}
-    for id in 0..7776 {
+    for id in 0..DESIGN_COUNT {
         let total:usize=Design::from_code(id).visual_parts().iter().enumerate().map(|(s,&i)|parts[s][i as usize]).sum();
         assert!((18000..=22000).contains(&total),"{id}: {total}");
     }

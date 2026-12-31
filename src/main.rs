@@ -16,8 +16,8 @@ use mech_designer::{
 use raylib_sys as r;
 use std::ffi::CString;
 const PREVIEW_CAST_TICK: u32 = 12;
-// Includes the full overdrive effect after the last beat.
-const PREVIEW_TICKS: u32 = 300;
+// Includes the longest persistent field after deployment.
+const PREVIEW_TICKS: u32 = 470;
 
 struct App {
     g: Game,
@@ -346,10 +346,10 @@ impl App {
                         self.sounds.play(id,volume/(1.+0.09*gap),(0.72*right/gap.max(1.)).clamp(-0.72,0.72),pitch);
                     };
                     // Choose the nearest release of each voice in this frame.
-                    for kind in 0..6 {
-                        let Some(e) = b.releases.iter().filter(|e| e.born > prior_tick && e.kind == kind)
+                    for kind in 0..7 {
+                        let Some(e) = b.releases.iter().filter(|e| e.born > prior_tick && e.weapon() == kind)
                             .min_by(|a,c| distance(a.p).total_cmp(&distance(c.p))) else { continue };
-                        play_at(11+e.kind as usize,e.p,0.95,if e.alt {0.80} else {1.});
+                        play_at(11+kind.min(5) as usize,e.p,0.95,if e.alt {0.80} else {1.});
                     }
                     if b.fx.iter().any(|e| {
                         e.born > prior_tick && e.kind == mech_designer::sim::ImpactKind::Block
@@ -372,7 +372,7 @@ impl App {
                     if b.bots[focus].act == mech_designer::sim::Action::Melee
                         && b.bots[focus].melee_born > prior_tick
                     {
-                        self.sounds.play(17,1.,0.,[1.08,1.20,0.80][b.bots[focus].melee_step as usize]);
+                        self.sounds.play(17,1.,0.,[1.08,1.20,0.80,0.69][b.bots[focus].melee_step as usize]);
                     }
                     for c in b.casts.iter().filter(|c| c.owner == focus) {
                         for (beat, at) in c.beats_at().enumerate().filter(|(_, at)| *at > prior_tick) {
@@ -492,7 +492,7 @@ impl App {
             if let Some(p) = &self.technique_preview {
                 state["techniquePreview"] = serde_json::json!({
                     "tick":p.tick,"beats":p.casts.first().map(|c|c.beats),
-                    "shieldedAlly":p.bots[1].shielding == Some(0)
+                    "wall":p.casts.first().and_then(|c| c.wall(p.tick).map(|_| c.wall_hp))
                 });
             }
             state["visual"] = serde_json::json!(self.g.preview().visual_parts());
@@ -563,11 +563,14 @@ impl App {
                 }
                 state["targetAction"] = format!("{:?}", target.act).into();
                 state["targetHp"] = target.hp.into();
+                state["tether"] = (target.grapple_owner() == Some(focus)).into();
+                state["firepower"] = mech_designer::sim::height_firepower(me.y - target.y).into();
+                state["overdrive"] = me.overdrive.into();
                 state["releases"] = serde_json::json!(
                     b.releases
                         .iter()
                         .filter(|e| e.owner == focus)
-                        .map(|e| (e.kind, e.alt, e.born))
+                        .map(|e| (e.weapon(), e.alt, e.born))
                         .collect::<Vec<_>>()
                 );
                 state["contacts"] = serde_json::json!(
@@ -580,6 +583,7 @@ impl App {
                     state["cast"] = serde_json::json!({
                         "id":c.kind,"age":c.age(b.tick),"delay":c.delay,"beats":c.beats,
                         "charge":c.charge_ticks,"channel":c.channel,"field":c.field().map(|(_,r)|r),
+                        "wall":c.wall(b.tick).map(|_|c.wall_hp),
                         "finalAge":c.final_age(),"fired":c.complete(),"interrupted":c.interrupted
                     });
                 }

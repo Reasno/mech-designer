@@ -7,7 +7,7 @@ await fs.mkdir(out,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.MECH_BROWSER||undefined,headless:true,args:['--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required']});
 try{
  const page=await browser.newPage({viewport:{width:640,height:480}});
- const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const errors=[];page.on('pageerror',e=>errors.push(e.stack??e.message));
  await page.addInitScript(()=>{
     let state;window.recorded=[];Object.defineProperty(window,'mechState',{configurable:true,get(){return state},set(s){
         state=s;if(!window.snapDuel || s.page!=='Fight')return;
@@ -37,7 +37,7 @@ try{
     assert.equal(preview.page,'Parts');
     assert.equal(preview.equippedSkill,equipped);
     assert.equal(preview.entries,0);
-    if(i===4)assert(preview.techniquePreview.shieldedAlly);
+    if(i===4)assert.equal(preview.techniquePreview.wall,160);
     const release=await page.screenshot({clip,path:path.join(out,'preview-'+i+'.png')});
     assert(!windup.equals(release),'preview should visibly change as the move plays');
     if(i===2){
@@ -64,6 +64,7 @@ try{
     const active=frames.filter(f=>f.cast?.id===i);assert(active.some(f=>f.cast.fired));
     assert.deepEqual([...new Set(active.map(f=>f.cast.beats))],i===1?[0,1,2,3]:[0,1,2]);
     assert(active.every(f=>!f.cast.interrupted));
+    if(i===4)assert(active.some(f=>f.cast.wall===160));
     const targetAge=[5,7,4,8,7,9][i];
     const best=active.filter(f=>f.cast.fired).sort((a,b)=>Math.abs(a.cast.age-a.cast.finalAge-targetAge)-Math.abs(b.cast.age-b.cast.finalAge-targetAge))[0];
     const write=async(file,f)=>fs.writeFile(file,Buffer.from(f.src.split(',')[1],'base64'));

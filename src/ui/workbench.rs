@@ -314,7 +314,7 @@ impl Ui {
         self.txt(
             430,
             20,
-            &format!("部件   {:02} / 06", g.candidate + 1),
+            &format!("部件   {:02} / {:02}", g.candidate + 1, DB.slots[g.slot].len()),
             2,
             SILVER,
         );
@@ -325,6 +325,7 @@ impl Ui {
                 ("耐久", p.n("hp").to_string()),
                 ("装甲", format!("{}%", p.n("armor"))),
                 ("转向", format!("{}°/秒", p.n("turn"))),
+                ("护盾容量", format!("{:.0}%", d.shield_capacity_scale() * 100.)),
             ],
             1 => vec![
                 ("地速", format!("{:.1}", p.n("speed"))),
@@ -337,11 +338,17 @@ impl Ui {
                 ("升空", format!("{:.1}s", p.n("tank") / p.n("rise_cost"))),
                 ("冲刺", format!("{:.1}H/s", p.n("dash"))),
             ],
-            3 => vec![
-                ("主射威力", p.n("damage").to_string()),
-                ("副射威力", p.n("sub_damage").to_string()),
-                ("射程", format!("{}H", p.n("range"))),
-            ],
+            3 => {
+                let mut stats = vec![
+                    ("主射威力", p.n("damage").to_string()),
+                    ("副射威力", p.n("sub_damage").to_string()),
+                    ("主射程", format!("{}H", p.n("range"))),
+                ];
+                if d.parts[3] == mech_designer::parts::HOOK_WEAPON {
+                    stats.push(("钩索射程", format!("{}H", p.n("hook_range"))));
+                }
+                stats
+            }
             _ => vec![
                 ("起手", format!("{:.2}s", p.n("windup"))),
                 ("冷却", format!("{:.1}s", p.n("cooldown"))),
@@ -369,7 +376,7 @@ impl Ui {
         self.rect(484, 200, 126, 1, SEAM);
         if g.slot < 3 {
             let (title, first, second) = [
-                [("侧面测距","绕侧保持视线","提前瞄准敌机"),("穿侧急停","绕过敌机换侧","松杆急停转身"),("交替走射","交替主射副射","另一侧提前回位"),("高肩撞击","冲刺右肩擦敌","将敌顶离原位"),("盾压反推","@l1@ 正面挡重击","近身自动顶开"),("配重驻守","原地站稳抗击退","起步先提配重")],
+                [("侧面测距","绕侧保持视线","提前瞄准敌机"),("穿侧急停","绕过敌机换侧","松杆急停转身"),("交替走射","交替主射副射","另一侧提前回位"),("高肩撞击","冲刺右肩擦敌","自动横向撞开"),("盾压反推","@l1@ 正面挡重击","近身自动顶开"),("配重驻守","原地站稳抗击退","起步先提配重")],
                 [("滑刃","侧步后继续滑行","提前留出空位"),("滚轮","同向滚动加速","急转损失速度"),("踏停","松杆立刻停步","适合掩体边缘"),("弹跃","着地瞬间再按 @b@","可接一次高跳"),("履带","停稳快速转向","反向须先刹停"),("浮行","离台缓慢滑落","按住 @l1@ 快降")],
                 [("短推","双击 @b@ 短冲","迅速恢复操作"),("快充","落地停步松开 @b@","静止回充更快"),("折向","冲刺中横推摇杆","可折向一次"),("悬停","升空后松开 @b@","耗能短暂停高"),("双脉","冲刺后再按 @b@","接出第二拍"),("巡航","双击并按住 @b@","持续耗能加速")],
             ][g.slot][g.candidate];
@@ -396,7 +403,8 @@ impl Ui {
                 );
                 self.txt(484, y + 22, &format!("冷却 {:.2}s", p.n(cd)), 0, SILVER);
             }
-            let hint = ["定身 1.15 秒","附近友机 +25%","敌速降至 38%","下次命中 +40%","附近友机盾 64","两波共 140"][g.candidate];
+            let shield = format!("附近友机盾 {:.0}", 64. * d.shield_capacity_scale());
+            let hint = ["按机体重量定身","附近友机 +25%","敌速降至 38%","下次命中 +40%",&shield,"两波共 140","轻型敌机拉得更远"][g.candidate];
             self.text_in_width(484, 294, hint, 0, SILVER, Some(127));
         } else if g.slot == 4 {
             self.centered(320, 80, "大招预览", 0, SILVER);
@@ -417,11 +425,13 @@ impl Ui {
             }
         }
         self.bench_shelf(17, 372, 606, 62);
-        for (i, part) in DB.slots[g.slot].iter().enumerate() {
-            let x = 18 + 101 * i as i32;
+        let candidates = &DB.slots[g.slot];
+        let width = 606 / candidates.len() as i32;
+        for (i, part) in candidates.iter().enumerate() {
+            let x = 18 + width * i as i32;
             let selected = i == g.candidate;
             if selected {
-                self.bench_focus(x, 373, 99, 59, focus);
+                self.bench_focus(x, 373, width - 2, 59, focus);
             } else if i > 0 {
                 self.rect(x, 383, 1, 39, SEAM);
             }
@@ -433,9 +443,9 @@ impl Ui {
                 if selected { COPPER } else { SILVER },
             );
             if i == g.designer.parts[g.slot] as usize {
-                self.rect(x + 83, 384, 7, 7, COPPER);
+                self.rect(x + width - 18, 384, 7, 7, COPPER);
             }
-            self.centered(x + 50, 403, &part.name, 2, PORCELAIN);
+            self.centered(x + width / 2, 403, &part.name, if candidates.len() > 6 { 1 } else { 2 }, PORCELAIN);
         }
         let action = match g.slot {
             3 => "试射",

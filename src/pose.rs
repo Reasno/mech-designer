@@ -177,7 +177,7 @@ pub fn recoil(base: usize, keys: [f32; 5]) -> Pose {
 
 pub fn battle(u: &Bot, clip: &str, t: f32, alpha: f32) -> Pose {
     let t = t.clamp(0., 1.);
-    let mut p = react(sample(clip, t));
+    let mut p = react(sample(if clip == "shoulder" { "dash" } else { clip }, t));
     let base = u.d.parts[1] as usize;
     let biped = base < 4;
     match clip {
@@ -265,6 +265,12 @@ pub fn battle(u: &Bot, clip: &str, t: f32, alpha: f32) -> Pose {
             p.reach(0, -0.48 * (1. - t) - 0.14 * kick, -0.38 * (1. - t));
             p.reach(1, -0.23 * (1. - t), -0.24 * kick);
             p.pod = -0.14 * kick;
+        }
+        "shoulder" => {
+            let strike = (1. - t).powi(2);
+            p.twist = 0.72 * strike;
+            p.reach(1, -0.93 * strike, -0.72 * strike);
+            p.reach(0, 0.30 * strike, -0.43 * strike);
         }
         "melee" | "melee_return" | "melee_finish" => {
             let step = u.melee_step as usize;

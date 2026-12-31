@@ -584,9 +584,10 @@ impl Game {
         let mut b=Battle::new(self.map,vec![own,Design::target()],73);
         b.drill=true;
         b.shield_drill=self.slot==0 && self.candidate==4;
+        let shoulder_drill = self.slot == 0 && self.candidate == 3;
         if b.shield_drill { b.bots[1].d.parts[3]=0; }
         for (i,bot) in b.bots.iter_mut().enumerate(){
-            bot.x=0.;bot.z=if i==0{-2.0}else if b.shield_drill{0.03}else if self.slot!=4{4.8}else if self.candidate==0{1.1}else{3.4};
+            bot.x=0.;bot.z=if i==0{-2.0}else if b.shield_drill || shoulder_drill{0.03}else if self.slot!=4{4.8}else if self.candidate==0{1.1}else{3.4};
             bot.old=[bot.x,bot.y,bot.z];
         }
         if self.slot==4 && self.candidate==5{b.bots[0].fuel=20.;}
@@ -882,7 +883,7 @@ impl Game {
                 }
             }
             Page::Parts => {
-                self.candidate = mv(self.candidate, v + h, 6);
+                self.candidate = mv(self.candidate, v + h, crate::parts::DB.slots[self.slot].len());
                 if self.slot != 4 {
                     self.turn += (i32::from(k.r) - i32::from(k.l)) as f32 * 0.35;
                 }

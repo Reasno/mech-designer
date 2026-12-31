@@ -4,11 +4,11 @@ use mech_designer::sim::{Bot, Impact, Release, Shot};
 pub(super) fn hue(kind: u8, t: usize) -> u32 {
     if t == 0 {
         [
-            0x40eaff, 0xffcf68, 0x79ffe2, 0x66b4ff, 0xb694ff, 0xff9975, 0x88e2ce,
+            0x40eaff, 0xffcf68, 0x79ffe2, 0x66b4ff, 0xb694ff, 0xff9975, 0x88e2ce, 0x65fbd9, 0x69e4c9,
         ][kind as usize]
     } else {
         [
-            0xff826a, 0xffb54f, 0xf98a92, 0xff79ac, 0xef83c8, 0xff9264, 0xffaf93,
+            0xff826a, 0xffb54f, 0xf98a92, 0xff79ac, 0xef83c8, 0xff9264, 0xffaf93, 0xffad74, 0xffb592,
         ][kind as usize]
     }
 }
@@ -54,7 +54,7 @@ impl Brush {
         let c = hue(e.kind, team);
         let o = (1. - t).clamp(0., 1.);
         let power = if e.alt { 1.28 } else { 1. };
-        let r = ([0.32, 0.26, 0.30, 0.42, 0.33, 0.33][e.kind as usize] + t * 0.18) * power;
+        let r = ([0.32, 0.26, 0.30, 0.42, 0.33, 0.33, 0.27][e.weapon() as usize] + t * 0.18) * power;
         let p = add(e.p, mul(d, 0.10 + t * 0.48));
         match e.kind {
             0 | 3 => {
@@ -113,7 +113,7 @@ impl Brush {
                 }
             }
         }
-        let n = [4, 6, 3, 4, 3, 5][e.kind as usize];
+        let n = [4, 6, 3, 4, 3, 5, 4][e.weapon() as usize];
         let tip = add(p, mul(d, (0.43 + power * 0.65) * o));
         for j in 0..n {
             let a = j as f32 * TAU / n as f32 + 0.38;
@@ -165,9 +165,19 @@ impl Brush {
             [0., 0., 1.]
         };
         let (side, up) = axes(d);
-        let thick = [0.103, 0.073, 0.108, 0.143, 0.085, 0.090, 0.058][s.kind as usize]
+        if s.kind == mech_designer::sim::HOOK_SHOT {
+            let tip = add(p, mul(d, 0.16));
+            for sign in [-1., 1.] {
+                let jaw = add(p, mul(side, sign * 0.19));
+                self.ribbon(p, jaw, 0.04, 0.05, 0xffc58b, 0.98);
+                self.ribbon(jaw, add(tip, mul(side, sign * 0.09)), 0.046, 0.024, c, 0.98);
+            }
+            self.ribbon(add(p, mul(d, -0.12)), tip, 0.075, 0.048, IV, 0.95);
+            return;
+        }
+        let thick = [0.103, 0.073, 0.108, 0.143, 0.085, 0.090, 0.058, 0.04, 0.072][s.kind as usize]
             * if s.alt { 1.2 } else { 1. };
-        let length = [7, 4, 8, 10, 9, 6, 5][s.kind as usize].min(s.path.len);
+        let length = [7, 4, 8, 10, 9, 6, 5, 1, 6][s.kind as usize].min(s.path.len);
         let sample = |i: usize| if i == 0 { p } else { s.path.back(i) };
         for j in 1..length {
             let a = sample(j);
@@ -355,6 +365,15 @@ impl Brush {
     pub(super) fn cut(&mut self, b: &Bot) {
         let beat = &mech_designer::sim::MELEE[b.melee_step as usize];
         let t = (1. - b.hold / (beat.end as f32 * mech_designer::sim::DT)).clamp(0., 1.);
+        if b.shoulder_striking() {
+            let center = polar(b.pos(), 0.60, b.yaw + 0.44, 0.13);
+            let opacity = (1. - 1.8 * t).max(0.);
+            for i in 0..3 {
+                self.arc(center, 0.25 + 0.16 * i as f32 + t, 0.044, b.yaw - 0.35,
+                    1.8, 11, if i == 0 { IV } else { BR }, opacity);
+            }
+            return;
+        }
         let active = beat.hit as f32 / beat.end as f32;
         let sweep = (t / (active + 0.14)).min(1.);
         let col = if b.team == 0 { 0x63f3ee } else { 0xff8c81 };

@@ -1,5 +1,8 @@
 use super::*;
 
+const ANCHOR_TICKS: u32 = 300;
+const OVERDRIVE_SECONDS: f32 = 7.;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ImpactKind {
     Hit,
@@ -50,6 +53,7 @@ pub struct Cast {
     pub channel: bool,
     pub ground: [f32;3],
     field_clear: bool,
+    pub wall_hp: f32,
 }
 impl Cast {
     pub fn age(&self, tick: u32) -> u32 {
@@ -58,9 +62,9 @@ impl Cast {
     pub fn linger(&self) -> u32 {
         match self.kind {
             2 => 25,
-            3 => 180,
-            4 => 43,
-            5 => 270,
+            3 => ANCHOR_TICKS,
+            4 => WALL_TICKS,
+            5 => (OVERDRIVE_SECONDS / DT).round() as u32,
             1 => 170,
             _ => 30,
         }
@@ -89,6 +93,13 @@ impl Cast {
     pub fn field(&self) -> Option<([f32;3], f32)> {
         if !self.complete() || self.interrupted || !self.field_clear {return None;}
         match self.kind {3=>Some((self.end,2.)),5=>Some((self.ground,3.)),_=>None}
+    }
+    pub fn wall(&self, tick: u32) -> Option<[f32; 3]> {
+        (self.kind == 4 && self.complete() && self.wall_hp > 0.
+            && self.age(tick) < self.final_age() + WALL_TICKS).then_some(self.end)
+    }
+    pub(super) fn damage_wall(&mut self, amount: f32) {
+        self.wall_hp = (self.wall_hp - amount).max(0.);
     }
     fn covers(&self,map:usize,bot:&Bot)->bool {
         self.field().is_some_and(|(p,r)| {
@@ -194,6 +205,10 @@ impl Battle {
                 end=[spot[0],arena::floor(self.cover.layout(self.map),spot[0],spot[2],spot[1])+0.07,spot[2]];
                 if arena::clear(self.cover.layout(self.map),p,[end[0],end[1]+0.5,end[2]]) {break;}
             }
+        } else if k == 4 {
+            let map = self.cover.layout(self.map);
+            let (x, z) = arena::move_axis(map, b.x, b.y, b.z, yaw.sin() * 1.55, yaw.cos() * 1.55);
+            end = [x, arena::floor(map, x, z, b.y), z];
         }
         self.casts.push(Cast {
             owner: i,
@@ -213,6 +228,7 @@ impl Battle {
             channel: k==1 && b.skill_held,
             ground:[p[0],arena::floor(self.cover.layout(self.map),p[0],p[2],b.y)+0.06,p[2]],
             field_clear:k!=3 || arena::clear(self.cover.layout(self.map),p,[end[0],end[1]+0.5,end[2]]),
+            wall_hp: 0.,
         });
         let b = &mut self.bots[i];
         b.cd[3] = spec.n("cooldown");
@@ -286,7 +302,7 @@ impl Battle {
             if c.complete() && self.casts[n].channel {
                 let ticks=age-c.final_age();
                 let cost=24.*DT;
-                if ticks<=144 && bot.fuel>=cost && !bot.hot {
+                    if ticks<=216 && bot.fuel>=cost && !bot.hot {
                     bot.fuel-=cost; bot.hold=0.18;
                     if ticks%12==0 {
                         self.fire_falcon(c, 0.);
@@ -306,6 +322,20 @@ impl Battle {
                     self.casts[n].interrupted = true;
                 } else if age >= c.delay + Cast::offsets(c.kind)[c.beats as usize] {
                     self.casts[n].beats += 1;
+                    if c.kind == 4 && self.casts[n].complete() {
+                        let d = &self.bots[c.owner].d;
+                        self.casts[n].wall_hp = d.p(4).n("power") * d.shield_capacity_scale();
+                    }
+                    if c.kind == 2 && c.beats == 1 {
+                        if let Some((wall, _, point)) = tactics::first_wall(&self.casts, self.tick, c.source, c.end) {
+                            c.end = point;
+                            self.casts[n].end = point;
+                            let damage = self.bots[c.owner].d.p(4).n("power")
+                                * (1. + 0.8 * c.charge_ticks as f32 / 42.);
+                            self.casts[wall].damage_wall(damage * height_firepower(c.source[1] - point[1]));
+                            self.impact(point, 2, ImpactKind::Block, [c.yaw.sin(), 0., c.yaw.cos()], None);
+                        }
+                    }
                     self.release(c, c.beats);
                     if self.casts[n].complete() && !self.casts[n].channel {
                         self.bots[c.owner].start_skill_recovery();
@@ -315,7 +345,7 @@ impl Battle {
             let field=self.casts[n];
             if field.kind==3 && field.complete() {
                 for bot in &mut self.bots {
-                    if bot.alive() && bot.team!=field.team && field.covers(self.cover.layout(self.map),bot) {bot.apply_slow(2.*DT,0.4);}
+                    if bot.alive() && bot.team!=field.team && field.covers(self.cover.layout(self.map),bot) {bot.apply_slow(0.50,0.4);}
                 }
             }
             n += 1
@@ -372,9 +402,10 @@ impl Battle {
                         }
                     };
                     if hit {
-                        let landed = self.hit_at(c.owner, j, power, id, q, std::array::from_fn(|n| {
+                        let damage = power * height_firepower(p[1] - q[1]);
+                        let landed = self.resolve_hit(c.owner, j, damage, id, q, std::array::from_fn(|n| {
                             q[n] - if c.kind == 3 { c.end[n] } else { p[n] }
-                        }), beat != 0);
+                        }), beat != 0, None, true);
                         if landed {
                             self.launch(c.owner,j);
                         }
@@ -389,7 +420,10 @@ impl Battle {
                             && cover_before.first_on_ray(self.map,[c.end[0],c.end[1]+0.4,c.end[2]],center)==Some(id),
                         _=>false
                     };
-                    if hit {self.cover.strike(id,power,self.tick);}
+                    if hit {
+                        let surface_y = if c.kind == 2 { c.end[1] } else { center[1] };
+                        self.cover.strike(id, power * height_firepower(p[1] - surface_y), self.tick);
+                    }
                 }
             }
             1 => {
@@ -398,31 +432,14 @@ impl Battle {
                 }
                 self.fire_falcon(c, [-1., 0., 1.][beat as usize]);
             }
-            4 => {
-                for (i, b) in self.bots.iter_mut().enumerate() {
-                    if b.team == c.team
-                        && b.alive()
-                        && (beat != 0 || i == c.owner)
-                        && gap(p, b.pos()) <= c.radius
-                        && arena::clear(self.cover.layout(self.map), p, b.pos())
-                    {
-                        b.shield = if i == c.owner {
-                            (b.shield + power * 0.5).min(power)
-                        } else {
-                            power
-                        };
-                        b.shield_t = 5.;
-                        b.shielding = Some(c.owner);
-                    }
-                }
-            }
+            4 => {}
             _ => {
                 let b = &mut self.bots[c.owner];
                 if beat == 0 {
                     b.hot = false;
                     b.fuel = (b.fuel + power).min(b.d.p(2).n("tank"));
                 } else {
-                    b.overdrive = 4.5;
+                    b.overdrive = OVERDRIVE_SECONDS;
                 }
             }
         }
@@ -458,6 +475,7 @@ impl Battle {
             target: cast.target,
             lock_epoch: target.aim_gen,
             damage: self.bots[cast.owner].d.p(4).n("power") / 3.,
+            launch_y: start[1],
             ttl: cast.radius / FALCON_SPEED,
             wait: 0.,
             age: 0.,
@@ -645,7 +663,7 @@ mod tests {
             if setup {
                 b.fire(1,true);
                 for _ in 0..60 {b.advance(Some(Cmd::default())); if b.bots[0].root>0. {break;}}
-                assert!(b.bots[0].root>1.);
+                assert!((b.bots[0].root - PULSE_ROOT * b.bots[0].d.control_duration_scale()).abs() < 0.001);
             }
             let hp=b.bots[0].hp;
             b.special(1);
@@ -793,20 +811,23 @@ mod tests {
         assert_eq!(b.field_bonus(0),1.25);assert_eq!(b.field_bonus(1),1.25);
         assert_eq!(b.field_bonus(2),1.);
         b.bots[1].x=4.;assert_eq!(b.field_bonus(1),1.);
-        b.tick+=270; b.advance_casts();assert_eq!(b.field_bonus(0),1.);
+        b.tick+=b.casts[0].linger(); b.advance_casts();assert_eq!(b.field_bonus(0),1.);
         let mut b=placed(3,true);b.special(0);
         b.bots[2].x=5.;b.bots[3].x=5.;pop(&mut b);
         b.bots[2].x=0.;b.bots[1].z=b.bots[2].z;b.advance_casts();
         assert!(b.bots[2].control_scale()<0.5 && b.bots[1].control_scale()==1.);
-        b.tick+=180;b.advance_casts();assert!(b.casts.is_empty());
+        b.tick+=ANCHOR_TICKS;b.advance_casts();assert!(b.casts.is_empty());
     }
     #[test]
     fn intact_shield_blocks_launch_and_control_until_it_expires() {
         let mut b=placed(4,false);b.drill=true;
-        b.special(0);pop(&mut b);
-        assert_eq!(b.bots[0].shield,100.);
+        b.bots[0].d.parts[0] = 2;
+        b.bots[0].d.parts[2] = 0;
+        b.bots[0].d.parts[3] = 4;
+        b.fire(0, true);
+        assert_eq!(b.bots[0].shield,64.);
         let hp=b.bots[0].hp;
-        assert!(!b.hit(1,0,60.,42));
+        assert!(!b.hit(1,0,24.,42));
         assert_eq!(b.bots[0].hp,hp);
         assert_eq!(b.bots[0].shield,40.);
         assert!(b.bots[0].recovery.is_none());
@@ -835,13 +856,8 @@ mod tests {
                     assert_eq!(b.bots[0].aim_gen, 1);
                 }
                 4 => {
-                    assert_eq!(b.bots[0].shield, 100.);
-                    assert_eq!(b.bots[1].shielding, Some(0));
-                    assert_eq!(b.bots[2].shield, 0.);
-                    let ally_hp = b.bots[1].hp;
-                    assert!(!b.hit(2, 1, 90., 100));
-                    assert_eq!(b.bots[1].hp, ally_hp);
-                    assert_eq!(b.bots[1].shield, 10.);
+                    assert_eq!(b.casts[0].wall_hp, 160.);
+                    assert!(b.casts[0].wall(b.tick).is_some());
                 }
                 _ => {
                     assert_eq!(b.bots[0].fuel, 70.);
@@ -851,12 +867,14 @@ mod tests {
                     }
                     b.bots[0].cd[0] = 2.;
                     b.advance(Some(Cmd::default()));
-                    assert!((b.bots[0].cd[0] - (2. - DT * 1.8)).abs() < 0.001);
-                    for _ in 0..16 {
+                    assert!(b.bots[0].overdrive > 0.);
+                    assert!((b.bots[0].cd[0] - (2. - DT)).abs() < 0.001);
+                    for _ in 0..170 {
                         b.advance(Some(Cmd::default()));
                     }
                     b.bots[0].cd[0] = 2.;
                     b.advance(Some(Cmd::default()));
+                    assert_eq!(b.bots[0].overdrive, 0.);
                     assert!((b.bots[0].cd[0] - (2. - DT)).abs() < 0.001);
                 }
             }
@@ -917,8 +935,7 @@ mod tests {
                 1 => assert_eq!(b.shots.len(), 1),
                 2 | 3 => assert_eq!(b.bots[2].hp, hp),
                 4 => {
-                    assert_eq!(b.bots[0].shield, 50.);
-                    assert_eq!(b.bots[1].shield, 0.);
+                    assert!(b.casts[0].wall(b.tick).is_none());
                 }
                 _ => {
                     assert_eq!(b.bots[0].fuel, 70.);

@@ -120,7 +120,7 @@ fn battle_pose(u: &mech_designer::sim::Bot, i: usize, casts: &[mech_designer::si
             None => ("down", 1. - u.hold / 0.58),
         },
         Action::Melee => (
-            ["melee", "melee_return", "melee_finish"][u.melee_step as usize],
+            ["melee", "melee_return", "melee_finish", "shoulder"][u.melee_step as usize],
             ((tick - u.melee_born) as f32 + alpha)
                 / mech_designer::sim::MELEE[u.melee_step as usize].end as f32,
         ),

@@ -586,7 +586,8 @@ impl Models {
                 &self.studio[s].as_ref().unwrap().1
             } else {
                 self.studio[s] = None;
-                &self.parts[lod][s*6+*n as usize]
+                let offset = mech_designer::parts::DB.slots[..s].iter().map(Vec::len).sum::<usize>();
+                &self.parts[lod][offset + usize::from(*n)]
             };
             for (g, m) in &piece.groups {
                 unsafe {

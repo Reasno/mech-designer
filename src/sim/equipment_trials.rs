@@ -51,10 +51,12 @@ fn destroyed_cover_opens_fire_and_walking_for_that_match_only() {
             bot.x=a[0];bot.z=a[1]+if i==0 {-2.6}else{2.6};bot.yaw=0.;
         }
         let hp=b.bots[1].hp;
-        for n in 0..3{
+        let damage = b.bots[0].d.p(3).n("damage") as i32;
+        let shots = (arena::COVER_HP as i32 + damage - 1) / damage;
+        for n in 0..shots {
             b.fire(0,false);run(&mut b,Cmd::default(),25);
             assert_eq!(b.bots[1].hp,hp);
-            assert_eq!(b.cover.hp[0],(120_i32-58*(n+1)).max(0) as u16);
+            assert_eq!(b.cover.hp[0], (i32::from(arena::COVER_HP) - damage * (n + 1)).max(0) as u16);
         }
         assert!(arena::walk_clear(b.cover.layout(map),[a[0],a[1]-1.2],[a[0],a[1]+1.2],0.));
         assert!(!arena::walk_clear(arena::Cover::default().layout(map),[a[0],a[1]-1.2],[a[0],a[1]+1.2],0.));
@@ -114,13 +116,14 @@ fn core_signature_is_available_without_a_wingman() {
         let mut b = rig([3, 2, 0, 0, 0], duo);
         b.bots[j].x = 0.52;
         b.bots[j].z = -3.6;
-        let x = b.bots[j].x;
+        let [x, _, z] = b.bots[j].pos();
         b.advance(Some(Cmd {
             dash: true,
             z: 1.,
             ..Default::default()
         }));
-        assert!(b.bots[j].x > x + 0.5);
+        assert!(b.bots[0].shoulder_striking());
+        assert!((b.bots[j].x - x).hypot(b.bots[j].z - z) > 1.8);
         for core in [4, 5] {
             let mut b = rig([core, 2, 0, 0, 0], duo);
             run(&mut b, Cmd::default(), 36);

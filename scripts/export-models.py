@@ -8,6 +8,8 @@ assets=R/'assets'; root=assets/'blender'; previews=R/'art'/('painted' if PAINT e
 for p in [root,previews,assets/'models',assets/'arenas']:p.mkdir(parents=True,exist_ok=True)
 presets=json.loads((R/'art/studio-builds.json').read_text())
 keys=['core','base','drive','arm','kit']; maps=['cutting-mat','paper-harbor','orbital-stand']
+counts=[len(slot) for slot in json.loads((assets/'data/parts.json').read_text())['slots']]
+offsets=[sum(counts[:s]) for s in range(len(keys))]
 groups_order=['root','legL','legR','arm','shoulderL','shoulderR','elbowR','kneeL','kneeR','footL','footR','pod']
 joints=json.loads((assets/'data/joints.json').read_text())
 palette=[(.80,.77,.65),(.095,.12,.15),(.63,.33,.18),(.14,.73,.70)]
@@ -54,6 +56,7 @@ def tube(name,p,q,r,s,m=1,bone='root',n=8):
     fs=[tuple(reversed(range(n))),tuple(range(n,2*n))]+[(i,(i+1)%n,n+(i+1)%n,n+i) for i in range(n)]
     return mesh(name,vs,fs,m,bone)
 def parts(slot,i):
+    if slot==3 and i==6:return
     if hero(slot,i):return
     if slot==0:
         w=.36+i*.038;z=.70
@@ -226,7 +229,7 @@ def rig_sample(cols,config,index):
         bone('foot'+suffix,points[2],'knee'+suffix)
     bpy.ops.object.mode_set(mode='OBJECT');rig.location.x=(index-1)*1.26
     for s,n in enumerate(visual_parts(config)):
-        for original in cols[s*6+n].objects:
+        for original in cols[offsets[s]+n].objects:
             copy=original.copy();bpy.context.scene.collection.objects.link(copy);copy.parent=rig
             if config['parts'][1]==4 and s!=1:copy.location.z=-.12
             group=copy.vertex_groups.new(name='torso' if copy['group']=='root' else copy['group']);group.add(list(range(len(copy.data.vertices))),1.,'REPLACE')
@@ -315,11 +318,11 @@ if sys.argv[-1]=='lod':
     for level,ratio in [(1,.55),(2,.24)]:
         cols=[]
         for s in keys:
-            for i in range(6):
+            for i in range(counts[keys.index(s)]):
                 src=bpy.data.collections['COL_'+s+str(i)];dest=col('LOD'+str(level)+'_'+s+str(i));cols.append(dest)
                 work=col('TEMP');bpy.context.scene.collection.children.link(work)
                 objects=list(src.objects)
-                tiny=('Guard fixing','Finger knuckle','Curled fingertip','Opposing thumb','Shoulder slot','Cooling slot','Rear clasp','Deck louvre')
+                tiny=('Guard fixing','Finger knuckle','Curled fingertip','Opposing thumb','Shoulder slot','Cooling slot','Rear clasp','Deck louvre','Winch grooves')
                 objects=[o for o in objects if not o.name.startswith(tiny)]
                 if level==2:objects=[o for o in objects if not o.name.startswith(('Tread shoe','Wheel rim','Disc bezel','Cluster lens','Ankle pivot cap','Hock cap','Temple cap'))]
                 elif s=='base' and i==4:
@@ -332,7 +335,7 @@ if sys.argv[-1]=='lod':
                     item=bpy.data.objects.new(original.name,me);item['group']=original['group'];dest.objects.link(item)
                     budget-=sum(len(p.vertices)-2 for p in me.polygons)
                 objects=[o for o in objects if o not in rims]
-                sleeves=[o for o in objects if o.name.startswith(('Scapular intake','Ventral exhaust','Pencil barrel','Wrist clamp','Fan vane','Cutter insert'))]
+                sleeves=[o for o in objects if o.name.startswith(('Scapular intake','Ventral exhaust','Pencil barrel','Wrist clamp','Fan vane','Cutter insert','Winch spool'))]
                 for original in sleeves:
                     me=sleeve_lod(original,level)
                     item=bpy.data.objects.new(original.name,me);item['group']=original['group'];dest.objects.link(item)
@@ -355,13 +358,13 @@ exec(compile((R/'scripts/part-profiles.py').read_text(),'part-profiles.py','exec
 if '--arenas' not in sys.argv:
     reset();mats=matset('mechs');cols=[]
     for s in range(5):
-        for i in range(6):
+        for i in range(counts[s]):
             cur=col('COL_'+keys[s]+str(i));cur.use_fake_user=True;parts(s,i);profile(s,i);cols.append(cur)
     cam_pivot=(0,0,.5);camera_setup(cam_pivot,1.48)
     if sys.argv[-1]=='measure':
         for q in presets:
-            counts=[sum(sum(len(p.vertices)-2 for p in ob.data.polygons) for ob in cols[s*6+n].objects) for s,n in enumerate(visual_parts(q))]
-            print(q['name'],counts,sum(counts))
+            triangles=[sum(sum(len(p.vertices)-2 for p in ob.data.polygons) for ob in cols[offsets[s]+n].objects) for s,n in enumerate(visual_parts(q))]
+            print(q['name'],triangles,sum(triangles))
         sys.exit(0)
     sc=bpy.context.scene
     sc.render.resolution_x=800;sc.render.resolution_y=900;sc.cycles.samples=12
@@ -382,7 +385,7 @@ if '--arenas' not in sys.argv:
             ob=sc.camera;ob.location=pivot+Vector(direction);ob.rotation_euler=(pivot-ob.location).to_track_quat('-Z','Y').to_euler()
         sc.camera.data.ortho_scale=1.11 if i!=2 else .91
         view([(-1.65,-4,.70),(-.95,-4,.52),(2.35,-4,1.22)][i])
-        obs=[instance(cols[s*6+n],(0,0,-.12 if q['parts'][1]==4 and s!=1 else 0)) for s,n in enumerate(visual_parts(q))]
+        obs=[instance(cols[offsets[s]+n],(0,0,-.12 if q['parts'][1]==4 and s!=1 else 0)) for s,n in enumerate(visual_parts(q))]
         if '--skip-stills' not in sys.argv:render(['paper-swallow','copper-rule','little-bastion'][i])
         if not PAINT and '--skip-stills' not in sys.argv:
             for direction,tag in [((-4,0,.32),'side'),((1.2,4,.78),'rear')]:

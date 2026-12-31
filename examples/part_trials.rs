@@ -1,7 +1,7 @@
 //! Matched, side-swapped battles. Change a single candidate slot; in doubles
 //! both teams use the same wingman. These are smoke trials, not win-rate estimates.
 use mech_designer::{
-    parts::Design,
+    parts::{DB, Design},
     sim::{Battle, MAX_TICKS, Outcome},
 };
 use serde_json::json;
@@ -13,7 +13,7 @@ fn main() {
     let opponents = [[0, 3, 1, 2, 1], [2, 2, 2, 3, 2], [5, 4, 3, 5, 4]];
     let mut rows = Vec::new();
     for slot in 0..5 {
-        for k in 0..6 {
+        for k in 0..DB.slots[slot].len() as u8 {
             for duo in [false, true] {
                 let mut d = frame.clone();
                 d.parts[slot] = k;
@@ -67,6 +67,6 @@ fn main() {
     }
     println!(
         "{}",
-        json!({"games":1080,"base":frame.parts,"maps":3,"opponents":opponents,"rows":rows})
+        json!({"games":rows.len()*18,"base":frame.parts,"maps":3,"opponents":opponents,"rows":rows})
     );
 }
