@@ -103,16 +103,40 @@ impl Ui {
         }
     }
 
-    fn bench_controls(&self, keys: &[(i32, &str, &str)]) {
+    pub(super) fn text_width(&self, text: &str, k: usize) -> i32 {
+        let f = self.font_for(text, k);
+        let chars = CString::new(text).unwrap();
+        let w = unsafe { r::MeasureTextEx(f, chars.as_ptr(), f.baseSize as f32, 0.).x };
+        (w / self.s).ceil() as i32
+    }
+
+    /// Lay the control groups out by measured width so long keyboard labels
+    /// (e.g. "Space", "Bksp") never collide with the next group.
+    fn bench_controls(&self, keys: &[(&str, &str)]) {
         self.rect(0, 445, 640, 35, ABYSS);
         self.rect(0, 445, 640, 1, SEAM);
-        for &(x, key, label) in keys {
-            let key = self.hints.render(key);
-            self.txt(x, 451, &key, 2, COPPER);
-            let f = self.font_for(&key, 2);
-            let chars = CString::new(key.as_ref()).unwrap();
-            let w = unsafe { r::MeasureTextEx(f, chars.as_ptr(), f.baseSize as f32, 0.).x };
-            self.txt(x + (w / self.s).ceil() as i32 + 8, 452, label, 0, PORCELAIN);
+        let groups: Vec<(String, String)> = keys
+            .iter()
+            .map(|(key, label)| (self.hints.render(key).into_owned(), (*label).to_string()))
+            .collect();
+        let widths: Vec<i32> = groups
+            .iter()
+            .map(|(key, label)| self.text_width(key, 2) + 8 + self.text_width(label, 0))
+            .collect();
+        let left = 14;
+        let right = 626;
+        let n = groups.len();
+        let total: i32 = widths.iter().sum();
+        let gap = if n > 1 {
+            ((right - left - total) / (n as i32 - 1)).max(14)
+        } else {
+            0
+        };
+        let mut x = left;
+        for ((key, label), width) in groups.iter().zip(widths.iter()) {
+            self.txt(x, 451, key, 2, COPPER);
+            self.txt(x + self.text_width(key, 2) + 8, 452, label, 0, PORCELAIN);
+            x += *width + gap;
         }
     }
 
@@ -275,11 +299,11 @@ impl Ui {
             COPPER,
         );
         self.bench_controls(&[
-            (19, "方向", "选择"),
-            (123, "@a@", "打开"),
-            (202, "@y@", "随机"),
-            (290, "@l1@/@r1@", "转台"),
-            (504, "@start@", "试战"),
+            ("方向", "选择"),
+            ("@a@", "打开"),
+            ("@y@", "随机"),
+            ("@l1@/@r1@", "转台"),
+            ("@start@", "试战"),
         ]);
     }
 
@@ -408,18 +432,18 @@ impl Ui {
             _ => "试驾",
         };
         let mut keys = vec![
-            (19, "方向", "选件"),
-            (124, "@a@", "装配"),
-            if g.slot == 4 {
-                (293, "@r2@", "重播")
-            } else {
-                (293, "@l1@/@r1@", "转台")
-            },
-            (545, "@b@", "取消"),
+            ("方向", "选件"),
+            ("@a@", "装配"),
         ];
         if !action.is_empty() {
-            keys.push((202, "@y@", action));
+            keys.push(("@y@", action));
         }
+        keys.push(if g.slot == 4 {
+            ("@r2@", "重播")
+        } else {
+            ("@l1@/@r1@", "转台")
+        });
+        keys.push(("@b@", "取消"));
         self.bench_controls(&keys);
     }
 }

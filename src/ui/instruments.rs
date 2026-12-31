@@ -330,11 +330,14 @@ impl Ui {
         for (j, key, name) in [(0, "@a@", "cooldown"), (1, "@r1@", "sub_cd")] {
             let x = 432 + j as i32 * 99;
             self.rect(x, 349, 98, 25, DEEP);
-            self.txt(x + 4, 350, key, 0, INK);
+            let key = self.hints.render(key);
+            self.txt(x + 4, 350, &key, 0, INK);
+            let bar_x = x + 4 + self.text_width(&key, 0) + 6;
+            let bar_w = x + 94 - bar_x;
             self.ticks(
-                x + 31,
+                bar_x,
                 359,
-                61,
+                bar_w.max(12),
                 6,
                 6,
                 1. - me.cd[j] / arm.n(name),
