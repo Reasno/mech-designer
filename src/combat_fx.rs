@@ -190,7 +190,7 @@ impl Brush {
                 }
                 5 => {
                     for j in 0..3 {
-                        self.arc(add(base, [0., 0.13 + j as f32 * 0.20, 0.]),
+                        self.arc(add(p, [0., -0.20 + j as f32 * 0.20, 0.]),
                             0.6 - (u - 0.5) * 0.54, 0.052, yaw + u,
                             TAU, 16, [col, IV, BR][j], flash);
                     }
@@ -415,10 +415,6 @@ impl Brush {
                         };
                         self.ribbon(at(k), at(k + 1), 0.028, 0.038, [col, BR, IV][j], o);
                     }
-                }
-                for k in 0..9 {
-                    let a = yaw + age * 0.055 + k as f32 * TAU / 9.;
-                    self.arc(base, 0.81, 0.14, a, 0.38, 4, BR, o);
                 }
             }
         }

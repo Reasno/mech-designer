@@ -2199,7 +2199,9 @@ impl Battle {
         if self.bots[i].burst > 0. {
             d *= BURST_DAMAGE;
         }
-        d *= self.field_bonus(i).max(if self.bots[i].rally>0. {1.25} else {1.});
+        if self.bots[i].rally > 0. {
+            d *= 1.25;
+        }
         let can_exploit = self.bots[j].breach>0. && self.bots[j].breach_source
             .is_some_and(|(team, shot)|team==self.bots[i].team && shot!=id);
         let victim_burst = self.bots[j].burst > 0.;

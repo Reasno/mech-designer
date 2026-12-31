@@ -319,7 +319,7 @@
         "name": "堆芯超频",
         "cost": 550,
         "cooldown": 15,
-        "effect": "主副射冷却25%，圈内增伤",
+        "effect": "回油70，主副射冷却25%",
         "windup": 0.26,
         "range": 0,
         "power": 70

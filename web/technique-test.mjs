@@ -72,6 +72,7 @@ try{
     assert.deepEqual([...new Set(active.map(f=>f.cast.beats))],i===1?[0,1,2,3]:[0,1,2]);
     assert(active.every(f=>!f.cast.interrupted));
     if(i===4)assert(active.some(f=>f.cast.wall===160));
+    if(i===5)assert(active.every(f=>f.cast.field===null),'overdrive deploys no field');
     const targetAge=[5,7,4,8,7,9][i];
     const best=active.filter(f=>f.cast.fired).sort((a,b)=>Math.abs(a.cast.age-a.cast.finalAge-targetAge)-Math.abs(b.cast.age-b.cast.finalAge-targetAge))[0];
     const write=async(file,f)=>fs.writeFile(file,Buffer.from(f.src.split(',')[1],'base64'));
@@ -81,7 +82,7 @@ try{
     await fs.writeFile(path.join(dir,'timing.json'),JSON.stringify(frames.map(({tick,cast})=>({tick,cast}))));
     console.log('R2',i,'frames',frames.length,'beats',best.cast.beats,'first',best.cast.delay,'last',best.cast.finalAge);
     if(i===5){
-        await wait(()=>mechState.overdrive>0 && mechState.cast?.field===3 && mechState.action==='Idle');
+        await wait(()=>mechState.overdrive>0 && mechState.action==='Idle');
         await page.evaluate(()=>{window.overdriveShots={start:mechState.tick,main:[],sub:[]}});
         for(const [key,slot,expected] of [['Space','main',19],['KeyE','sub',45]]){
             await page.keyboard.down(key);

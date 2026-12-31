@@ -51,7 +51,6 @@ pub struct Cast {
     pub charge_ticks: u32,
     tracking: bool,
     pub channel: bool,
-    pub ground: [f32;3],
     field_clear: bool,
     pub wall_hp: f32,
 }
@@ -64,7 +63,6 @@ impl Cast {
             2 => 25,
             3 => ANCHOR_TICKS,
             4 => WALL_TICKS,
-            5 => (OVERDRIVE_SECONDS / DT).round() as u32,
             1 => 170,
             _ => 30,
         }
@@ -91,8 +89,8 @@ impl Cast {
         self.beats as usize == Self::offsets(self.kind).len()
     }
     pub fn field(&self) -> Option<([f32;3], f32)> {
-        if !self.complete() || self.interrupted || !self.field_clear {return None;}
-        match self.kind {3=>Some((self.end,2.)),5=>Some((self.ground,3.)),_=>None}
+        (self.kind == 3 && self.complete() && !self.interrupted && self.field_clear)
+            .then_some((self.end, 2.))
     }
     pub fn wall(&self, tick: u32) -> Option<[f32; 3]> {
         (self.kind == 4 && self.complete() && self.wall_hp > 0.
@@ -226,7 +224,6 @@ impl Battle {
             charge_ticks: 0,
             tracking: k == 2 && b.skill_held,
             channel: k==1 && b.skill_held,
-            ground:[p[0],arena::floor(self.cover.layout(self.map),p[0],p[2],b.y)+0.06,p[2]],
             field_clear:k!=3 || arena::clear(self.cover.layout(self.map),p,[end[0],end[1]+0.5,end[2]]),
             wall_hp: 0.,
         });
@@ -239,10 +236,6 @@ impl Battle {
         b.vx = 0.;
         b.vz = 0.;
         self.cue = 3;
-    }
-    pub(super) fn field_bonus(&self,i:usize)->f32 {
-        let b=&self.bots[i];
-        if self.casts.iter().any(|c|c.kind==5 && c.team==b.team && c.age(self.tick)<c.final_age()+c.linger() && c.covers(self.cover.layout(self.map),b)) {1.25} else {1.}
     }
     pub(super) fn advance_casts(&mut self) {
         let mut n = 0;
@@ -806,17 +799,31 @@ mod tests {
         assert_eq!(b.bots[3].hp,hp);
     }
     #[test]
-    fn fields_obey_teams_radius_and_expiration() {
-        let mut b=placed(5,true); b.special(0);pop(&mut b);
-        assert_eq!(b.field_bonus(0),1.25);assert_eq!(b.field_bonus(1),1.25);
-        assert_eq!(b.field_bonus(2),1.);
-        b.bots[1].x=4.;assert_eq!(b.field_bonus(1),1.);
-        b.tick+=b.casts[0].linger(); b.advance_casts();assert_eq!(b.field_bonus(0),1.);
+    fn anchor_field_obeys_teams_radius_and_expiration() {
         let mut b=placed(3,true);b.special(0);
         b.bots[2].x=5.;b.bots[3].x=5.;pop(&mut b);
         b.bots[2].x=0.;b.bots[1].z=b.bots[2].z;b.advance_casts();
         assert!(b.bots[2].control_scale()<0.5 && b.bots[1].control_scale()==1.);
         b.tick+=ANCHOR_TICKS;b.advance_casts();assert!(b.casts.is_empty());
+    }
+    #[test]
+    fn overdrive_affects_only_the_casters_weapon_cooldowns() {
+        let damage = |overdrive| {
+            let mut b = placed(5, true);
+            if overdrive {
+                b.special(0);
+                pop(&mut b);
+                assert_eq!(b.bots[0].overdrive, OVERDRIVE_SECONDS);
+                assert_eq!(b.bots[1].overdrive, 0.);
+                assert!(b.casts[0].field().is_none());
+            }
+            [0, 1].map(|attacker| {
+                let hp = b.bots[2].hp;
+                assert!(b.hit(attacker, 2, 80., attacker as u32));
+                hp - b.bots[2].hp
+            })
+        };
+        assert_eq!(damage(true), damage(false));
     }
     #[test]
     fn intact_shield_blocks_launch_and_control_until_it_expires() {
