@@ -9,5 +9,5 @@
 按参考图制作 Blender 模型，再检查三档游戏网格和装机画面。参考图放在 art/references/。
 
 提交的 gizlet.toml 使用基础版本号。main 分支由 GitHub Actions
-构建掌机、浏览器、两个 macOS 架构和共享资源包；浏览器与 macOS 成品回归通过后发布到 Gizlet 商店 dev 频道。
+构建掌机、浏览器、两个 macOS 架构和共享资源包。发布前运行浏览器成品回归和 Mac 原生输入测试；具有可用 OpenGL 显示器的 Mac 还从成品包运行后台对战。
 构建缓存、已打包的 dist/ 及本机的设备配置不纳入 Git。

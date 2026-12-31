@@ -33,6 +33,39 @@ fn saved(path: &Path) -> Option<Garage> {
 }
 
 #[test]
+fn virtual_pad_starts_and_pauses_a_native_duel() {
+    use gizlet_device_input::Input;
+    use mech_designer::flow::{Game, Key, Page};
+    use mech_designer::sim::Cmd;
+
+    let path = env::temp_dir().join(format!("mech-duel-{}.gzvi", std::process::id()));
+    let mut writer = VirtualPadWriter::create(&path).unwrap();
+    let mut input = Input::with_virtual_input(Default::default(), Some(path.clone()));
+    assert!(input.is_virtual());
+    let mut game = Game::new(Garage::default(), 73);
+    for expected in [Page::Fight, Page::Pause] {
+        tap(&mut writer, Button::Start);
+        let frame = input.read(0.);
+        assert!(!frame.keyboard_is_gamepad && !frame.mapped.down(Button::Start));
+        game.input(Key {
+            start: frame.presses[Button::Start as usize],
+            ..Default::default()
+        });
+        assert_eq!(game.page, expected);
+        assert!(!input.read(0.).active(Button::Start));
+        let before = game.battle.as_ref().unwrap().tick;
+        for _ in 0..60 {
+            game.simulate(Cmd::default());
+        }
+        assert_eq!(
+            game.battle.as_ref().unwrap().tick - before,
+            if expected == Page::Fight { 60 } else { 0 }
+        );
+    }
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 #[ignore = "run scripts/test-macos.sh with audited packages in MECH_DIST"]
 fn play_packaged_duel_in_background() {
     let app = PathBuf::from(env::var_os("MECH_MAC_APP").unwrap());
@@ -59,6 +92,8 @@ fn play_packaged_duel_in_background() {
                 if send.send(frame).is_err() {
                     break;
                 }
+            } else {
+                eprintln!("{line}");
             }
         }
     });

@@ -157,6 +157,6 @@ python3 scripts/make-audio.py
 
 ## 发布
 
-推送到 `main` 时，GitHub Actions 构建掌机、浏览器、Apple 芯片与 Intel Mac 四个包，核对共享资源，并运行浏览器手柄、武装试射与 Apple 芯片后台对战测试。通过后发布 GitHub 预发行版，并同步到 Gizlet 商店的 dev 频道。仓库中维护基础版本号，开发版的 `-dev.N` 由工作流生成。
+推送到 `main` 时，GitHub Actions 构建掌机、浏览器、Apple 芯片与 Intel Mac 四个包，核对共享资源，并运行浏览器手柄、武装试射与 Mac 原生虚拟输入测试。Mac 构建机具有活动显示器和硬件加速 OpenGL 时，还会从成品包运行后台对战。通过后发布 GitHub 预发行版，并同步到 Gizlet 商店的 dev 频道。仓库中维护基础版本号，开发版的 `-dev.N` 由工作流生成。
 
 在 `main` 的提交上推送 `vX.Y.Z` 标签即发布对应正式版：工作流按标签版本构建、测试与审计各平台包，创建 GitHub 正式发行版并同步到 Gizlet 商店稳定频道；标签必须指向 `main` 历史中的提交。原创代码和素材的使用范围见 `LICENSE`。

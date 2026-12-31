@@ -95,8 +95,10 @@ jobs:
           ./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin
           ./scripts/dev.sh package verify
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
-      - name: Play the packaged game with virtual input
-        run: ./scripts/test-macos.sh aarch64-apple-darwin
+      - name: Verify native input and play the packaged game on graphical runners
+        run: |
+          caffeinate -u -t 1
+          caffeinate -d ./scripts/test-macos.sh --ci aarch64-apple-darwin
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gizlet-packages
