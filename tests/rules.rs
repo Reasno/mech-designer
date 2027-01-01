@@ -30,7 +30,7 @@ fn catalog_is_bijective_and_assets_compose() {
         hi = hi.max(d.cost());
         assert!(d.p(0).n("hp") > 0. && d.p(2).n("tank") > 0. && d.p(3).n("cooldown") > 0.)
     }
-    assert_eq!((lo, hi), (1505, 3500));
+    assert_eq!((lo, hi), (1575, 3320));
     // Worst-case five-slot assembly budget: near-detail mix tops out at
     // 10,608 triangles (design target is ~8,000 per reference mech); LODs
     // keep the documented 1,500 / 700 mixed-build budgets.

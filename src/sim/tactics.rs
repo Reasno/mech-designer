@@ -211,7 +211,8 @@ mod tests {
 
     #[test]
     fn overdrive_quarters_both_firing_intervals_on_misses() {
-        for (alt, base, fast) in [(false, 1.12, 0.28), (true, 3.2, 0.80)] {
+        for (alt, cooldown) in [(false, "cooldown"), (true, "sub_cd")] {
+            let base = drill(false, 15.).bots[0].d.p(3).n(cooldown);
             let interval = |overdrive| {
                 let mut b = drill(false, 15.);
                 b.bots[0].d.parts[4] = 5;
@@ -238,7 +239,7 @@ mod tests {
             let (normal, accelerated) = (interval(false), interval(true));
             println!("overdrive {}: {normal:.3}s → {accelerated:.3}s", if alt { "R1" } else { "A" });
             assert!((normal - base).abs() <= DT + 0.001);
-            assert!((accelerated - fast).abs() <= DT + 0.001);
+            assert!((accelerated - base / 4.).abs() <= DT + 0.001);
         }
     }
 
