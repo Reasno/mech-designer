@@ -40,7 +40,6 @@ struct App {
     music: Option<r::Music>,
     battle_music: Option<r::Music>,
     battle_track: bool,
-    root: std::path::PathBuf,
     baseline: bool,
     bench: Option<usize>,
     #[cfg(any(target_os = "emscripten", target_os = "macos"))]
@@ -90,12 +89,11 @@ impl App {
                 r::SetWindowSize(w, h)
             }
         }
-        if self.ui.size
-            != (unsafe { r::GetScreenWidth() }, unsafe {
-                r::GetScreenHeight()
-            })
-        {
-            self.ui = ui::Ui::load(&self.root, &self.input.config)
+        let screen = (unsafe { r::GetScreenWidth() }, unsafe {
+            r::GetScreenHeight()
+        });
+        if self.ui.size != screen {
+            self.ui.resize(screen.0, screen.1)
         }
         #[cfg(target_os = "emscripten")]
         let active = unsafe { platform::mech_active() != 0 };
@@ -774,7 +772,6 @@ fn main() {
         music,
         battle_music,
         battle_track: false,
-        root,
         baseline: std::env::args().any(|s| s == "--baseline"),
         bench,
         #[cfg(any(target_os = "emscripten", target_os = "macos"))]

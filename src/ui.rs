@@ -94,6 +94,44 @@ impl Ui {
             bench_selection: std::cell::Cell::new((Page::Desk, usize::MAX, 0.)),
         }
     }
+    pub fn resize(&mut self, w: i32, h: i32) {
+        if (w, h) == self.size || w <= 0 || h <= 0 {
+            return;
+        }
+        let s = (w as f32 / 640.).min(h as f32 / 480.).max(0.1);
+        for f in self.fonts.drain(..) {
+            unsafe {
+                r::UnloadFont(f);
+            }
+        }
+        for (_, f) in self.extra.get_mut().drain(..).flatten() {
+            unsafe {
+                r::UnloadFont(f);
+            }
+        }
+        let paths: Vec<*const std::os::raw::c_char> =
+            self.font_paths.iter().map(|c| c.as_ptr()).collect();
+        let mut codes = self.interface.iter().map(|c| *c as i32).collect::<Vec<_>>();
+        let mut fonts = vec![];
+        for (i, pt) in [20, 22, 22, 26, 32, 48].into_iter().enumerate() {
+            let f = unsafe {
+                r::LoadFontEx(
+                    paths[i],
+                    (pt as f32 * s).round().max(1.) as i32,
+                    codes.as_mut_ptr(),
+                    codes.len() as i32,
+                )
+            };
+            assert!(f.texture.id != 0);
+            fonts.push(f);
+        }
+        self.fonts = fonts;
+        self.extra = std::cell::RefCell::new(vec![None; 6]);
+        self.s = s;
+        self.ox = (w as f32 - 640. * s) * 0.5;
+        self.oy = (h as f32 - 480. * s) * 0.5;
+        self.size = (w, h);
+    }
     pub fn rect(&self, x: i32, y: i32, w: i32, h: i32, c: u32) {
         unsafe {
             r::DrawRectangle(
@@ -216,12 +254,13 @@ impl Ui {
         } else {
             self.rect(x + 6, y + h - 1, w - 12, 1, RULE);
         }
-        self.txt(
+        self.text_in_width(
             x + 12,
             y + 4,
             label,
             if sel { 2 } else { 1 },
             if sel { INK } else { PAPER },
+            Some(w - 24),
         );
     }
     fn kb_key(&self, x: i32, y: i32, w: i32, h: i32, focused: bool, label: &str) {
@@ -373,12 +412,13 @@ impl Ui {
                         "击坠 {}  被击坠 {}  胜率 {}",
                         e.stats.kills, e.stats.deaths, rate
                     );
-                    self.txt(
+                    self.text_in_width(
                         20,
                         y + 23,
                         &sub,
                         0,
                         if i == g.row { 0xcfe0d3 } else { DIM },
+                        Some(200),
                     );
                 }
                 if total > 0 {
@@ -431,7 +471,9 @@ impl Ui {
                 self.band("命名设计", "设计铭牌");
                 // Name field: committed text plus the live pinyin reading.
                 self.rect(24, 62, 592, 46, HAZE);
-                self.txt(36, 74, &g.typed, 1, PAPER);
+                let composing = g.ime.composing();
+                let typed_cap = if composing { 388 } else { 568 };
+                self.text_in_width(36, 74, &g.typed, 1, PAPER, Some(typed_cap));
                 let mut tx = 36;
                 if !g.typed.is_empty() {
                     let f = self.font_for(&g.typed, 1);
@@ -440,9 +482,11 @@ impl Ui {
                         r::MeasureTextEx(f, c.as_ptr(), self.fonts[1].baseSize as f32, 0.).x
                     };
                     tx += (w / self.s) as i32;
+                    tx = tx.min(36 + typed_cap);
                 }
-                if g.ime.composing() {
-                    self.txt(tx + 2, 74, g.ime.reading(), 1, BRASS);
+                if composing {
+                    let reading_cap = (424 - tx - 2).max(24);
+                    self.text_in_width(tx + 2, 74, g.ime.reading(), 1, BRASS, Some(reading_cap));
                     let start = g.ime.page_start();
                     let pages = (g.ime.choices().len() + 4) / 5;
                     self.txt(430, 76, &format!("{}/{}", start / 5 + 1, pages), 0, BRASS);
@@ -464,12 +508,13 @@ impl Ui {
                     let x = 90 + i as i32 * 104;
                     let focused = page_start + i == selected;
                     self.rect(x, 114, 100, 40, if focused { MINT } else { HAZE });
-                    self.txt(
+                    self.text_in_width(
                         x + 10,
                         123,
                         &cand.text,
                         1,
                         if focused { INK } else { PAPER },
+                        Some(80),
                     );
                 }
                 // Four letter rows, ten keys each.
