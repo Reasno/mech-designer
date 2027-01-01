@@ -14,6 +14,10 @@ try {
     const tap=async key=>{await page.keyboard.down(key);await page.waitForTimeout(85);await page.keyboard.up(key);await page.waitForTimeout(85)};
     await page.goto(url+'?playtest=1');await at('Desk');
     const initial=await page.evaluate(()=>mechState.visual);
+    await tap('KeyO');await at('Brief');
+    await tap('ArrowDown');await tap('ArrowRight');
+    await page.waitForFunction(()=>mechState.map===1);
+    await tap('KeyJ');await at('Desk');
     for(let slot=0;slot<4;slot++){
         if(slot)await tap('ArrowDown');
         await tap('Enter');await at('Parts');
@@ -24,6 +28,13 @@ try {
             assert(!seen.has(id));seen.add(id);
             await page.screenshot({path:out+'/slot-'+slot+'-'+id+'.png'});
             await tap('KeyU');await at('Fight');
+            const fight=await page.evaluate(()=>mechState);
+            assert.equal(fight.partPreview,true);
+            assert.equal(fight.battleMap,0);
+            assert.equal(fight.map,1);
+            assert.equal(fight.spectate,false);
+            assert.equal(fight.bots,2);
+            assert.equal(fight.botNames[1],'训练靶机');
             if(slot===0 && id===3){
                 await page.keyboard.down('ArrowUp');
                 await page.waitForFunction(()=>mechState.distance<1.8);
@@ -59,5 +70,26 @@ try {
         assert.deepEqual(await page.evaluate(()=>mechState.visual),initial);
         console.log('PASS slot',slot,count,'trials, return and cancel');
     }
+    // The target respawns in the same preview; Start is the only return action.
+    await tap('Enter');await at('Parts');
+    for(let i=0;i<7 && await page.evaluate(()=>mechState.visual[3]!==0);i++) await tap('ArrowDown');
+    const candidate=await page.evaluate(()=>mechState.visual);
+    assert.equal(candidate[3],0);
+    await tap('KeyU');await at('Fight');
+    assert.equal(await page.evaluate(()=>mechState.weapon),0);
+    await page.screenshot({path:out+'/battle-preview.png'});
+    await page.keyboard.down('Space');
+    try {
+        await page.waitForFunction(()=>mechState.page==='Fight' && !mechState.slots[1].alive,null,{timeout:30000});
+    } finally {
+        await page.keyboard.up('Space');
+    }
+    await page.waitForFunction(()=>mechState.page==='Fight' && mechState.slots[1].alive);
+    assert.equal(await page.evaluate(()=>mechState.outcome),null);
+    await tap('KeyP');await at('Parts');
+    assert.deepEqual(await page.evaluate(()=>mechState.visual),candidate);
+    await tap('KeyJ');await at('Desk');
+    assert.deepEqual(await page.evaluate(()=>mechState.visual),initial);
+    console.log('PASS fixed arena and target, respawn without results, Start return, unchanged workbench');
     assert.deepEqual(errors,[]);
 } finally {await browser.close();}

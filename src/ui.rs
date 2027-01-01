@@ -629,6 +629,11 @@ impl Ui {
                     self.centered(320, 160, "教学完成", 4, PAPER);
                     self.centered(320, 220, "已完成全部操作练习", 1, DIM);
                     self.centered(320, 280, "@a@ 返回对战准备    @y@ 重新教学", 1, PAPER);
+                } else if g.page == Page::Pause && g.battle.as_ref().is_some_and(|b| b.drill) {
+                    self.rect(139, 122, 362, 230, INK);
+                    self.centered(320, 135, "暂停", 4, PAPER);
+                    self.centered(320, 218, "@a@ 继续预览", 1, PAPER);
+                    self.centered(320, 270, "@start@ 退出预览", 1, PAPER);
                 } else if g.page == Page::Pause {
                     self.rect(139, 122, 362, 230, INK);
                     self.centered(320, 135, "暂停", 4, PAPER);

@@ -455,18 +455,11 @@ impl Ui {
             }
             self.centered(x + width / 2, 403, &part.name, if candidates.len() > 6 { 1 } else { 2 }, PORCELAIN);
         }
-        let action = match g.slot {
-            3 => "试射",
-            4 => "试招",
-            _ => "试驾",
-        };
         let mut keys = vec![
             ("方向", "选件"),
             ("@a@", "装配"),
+            ("@y@", "实战预览"),
         ];
-        if !action.is_empty() {
-            keys.push(("@y@", action));
-        }
         keys.push(if g.slot == 4 {
             ("@r2@", "重播")
         } else {

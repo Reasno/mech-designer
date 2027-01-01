@@ -496,6 +496,8 @@ impl App {
             state["visual"] = serde_json::json!(self.g.preview().visual_parts());
             if let Some(b) = b {
                 state["practice"] = b.is_training().into();
+                state["partPreview"] = b.drill.into();
+                state["battleMap"] = b.map.into();
                 state["bots"] = b.bots.len().into();
                 state["spectate"] = b.spectate.into();
                 state["lastStanding"] = b.last_standing.into();
@@ -741,10 +743,11 @@ fn main() {
             .find_map(|s| s.strip_prefix("--playtest-burst=")?.parse::<usize>().ok())
             .filter(|&i| i < 3)
     {
-        g.mode = MatchMode::Training;
-        g.map = 0;
-        g.lineup[0] = playtest_design(variant);
-        g.start();
+        g.designer = playtest_design(variant);
+        g.slot = 4;
+        g.candidate = g.designer.parts[4] as usize;
+        g.go(Page::Parts);
+        g.input(Key { y: true, ..Key::default() });
         g.dirty = false;
         g.battle.as_mut().unwrap().bots[0].meter = 100.;
     }

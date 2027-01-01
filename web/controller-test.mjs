@@ -79,10 +79,19 @@ const restored=await state();
 assert.equal(restored.row,1);
 assert.equal(restored.visual[1],bench.designer.parts[1]);
 assert.ok(Math.abs(restored.benchTurn-bench.turn)<0.2,'workbench orientation aligns after reload');
+// Physical Y starts a preview from the candidate row; Start returns to that row.
+await tap(1);await wait(()=>mechState.page==='Parts');
+await tap(13);await page.waitForFunction(p=>mechState.visual[1]!==p,restored.visual[1]);
+const candidate=(await state()).visual;
+await tap(2);await wait(()=>mechState.page==='Fight'&&mechState.partPreview);
+await tap(9);await wait(()=>mechState.page==='Parts');
+assert.deepEqual((await state()).visual,candidate);
+await tap(0);await wait(()=>mechState.page==='Desk'&&mechState.row===1);
+assert.deepEqual((await state()).visual,restored.visual);
 // Teach a fresh L2 hold after the directional sidestep, then require release.
 const buttons=(...held)=>page.evaluate(held=>{testPad.held=held},held);
 const ticks=async n=>page.waitForFunction(end=>mechState.tick>=end,(await state()).tick+n,{timeout:8000});
-await tap(8);await wait(()=>mechState.page==='Brief');await tap(4);await tap(4);
+await tap(8);await wait(()=>mechState.page==='Brief');await tap(4);
 await wait(()=>mechState.mode==='Tutorial');await tap(9);await wait(()=>mechState.lesson===1);
 await buttons(12);await wait(()=>mechState.lesson===2);await buttons();
 await buttons(0);await wait(()=>mechState.lesson===3);await buttons();await ticks(3);

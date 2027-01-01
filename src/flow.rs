@@ -10,6 +10,7 @@ pub mod tournament;
 use replay::{REPLAY_TICKS, Replay};
 use tournament::{ENTRANTS, Tournament};
 const BENCH_BATTLE_NAME: &str = "工作台机甲";
+const PART_PREVIEW_MAP: usize = 0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Desk,
@@ -29,7 +30,6 @@ pub enum Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatchMode {
     Tutorial,
-    Training,
     Duel,
     Duo,
     Tournament,
@@ -42,9 +42,8 @@ enum LineupSource {
     Random,
 }
 impl MatchMode {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 5] = [
         Self::Tutorial,
-        Self::Training,
         Self::Duel,
         Self::Duo,
         Self::Tournament,
@@ -57,7 +56,6 @@ impl MatchMode {
     pub fn title(self) -> &'static str {
         match self {
             Self::Tutorial => "教学模式",
-            Self::Training => "训练模式",
             Self::Duel => "1v1 单机对决",
             Self::Duo => "2v2 双机协作",
             Self::Tournament => "八机锦标赛",
@@ -465,7 +463,6 @@ impl Game {
     pub fn active_slots(&self) -> Vec<usize> {
         match self.mode {
             MatchMode::Tutorial => vec![],
-            MatchMode::Training => vec![0, 2, 3],
             MatchMode::Duel => vec![0, 2],
             MatchMode::Duo | MatchMode::LastStanding => vec![0, 1, 2, 3],
             MatchMode::Tournament => (0..ENTRANTS).collect(),
@@ -474,7 +471,6 @@ impl Game {
     pub fn lineup_row(&self) -> usize {
         match self.mode {
             MatchMode::Tutorial => 1,
-            MatchMode::Training => 2,
             _ => 3,
         }
     }
@@ -578,22 +574,34 @@ impl Game {
             self.pitch = recenter(self.pitch);
         }
     }
-    fn drill(&mut self){
+    fn start_part_preview(&mut self) {
         self.tutorial = None;
-        let mut own=self.designer.clone();own.parts[self.slot]=self.candidate as u8;
-        let mut b=Battle::new(self.map,vec![own,Design::target()],73);
-        b.drill=true;
-        b.shield_drill=self.slot==0 && self.candidate==4;
-        let shoulder_drill = self.slot == 0 && self.candidate == 3;
-        if b.shield_drill { b.bots[1].d.parts[3]=0; }
-        for (i,bot) in b.bots.iter_mut().enumerate(){
-            bot.x=0.;bot.z=if i==0{-2.0}else if b.shield_drill || shoulder_drill{0.03}else if self.slot!=4{4.8}else if self.candidate==0{1.1}else{3.4};
-            bot.old=[bot.x,bot.y,bot.z];
+        self.tournament = None;
+        let mut target = Design::target();
+        target.parts[3] = 0;
+        let mut battle = Battle::new(PART_PREVIEW_MAP, vec![self.preview(), target], 73);
+        battle.drill = true;
+        battle.shield_drill = (self.slot, self.candidate) == (0, 4);
+        let target_z = match (self.slot, self.candidate) {
+            (0, 3 | 4) => 0.03,
+            (4, 0) => 1.1,
+            (4, _) => 3.4,
+            _ => 4.8,
+        };
+        for (bot, z) in battle.bots.iter_mut().zip([-2., target_z]) {
+            bot.x = 0.;
+            bot.z = z;
+            bot.old = [bot.x, bot.y, bot.z];
         }
-        if self.slot==4 && self.candidate==5{b.bots[0].fuel=20.;}
-        self.battle = Some(b);
-        self.reset_camera();
-        self.go(Page::Fight);
+        if (self.slot, self.candidate) == (4, 5) {
+            battle.bots[0].fuel = 20.;
+        }
+        self.enter_match(battle, false);
+    }
+
+    fn return_to_parts(&mut self) {
+        self.battle = None;
+        self.go(Page::Parts);
     }
     pub fn start(&mut self) {
         self.replay = Replay::default();
@@ -611,21 +619,6 @@ impl Game {
             let roster = [player, Design::target(), Design::target()];
             self.battle = Some(Battle::training(tutorial::MAP, roster, 73));
             self.tutorial = Some(Tutorial::default());
-            self.reward = None;
-            self.reset_camera();
-            self.go(Page::Fight);
-            return;
-        }
-        if self.mode == MatchMode::Training {
-            let slots = self.active_slots();
-            let r: Vec<_> = slots.iter().map(|i| self.lineup[*i].clone()).collect();
-            let roster = [r[0].clone(), r[1].clone(), r[2].clone()];
-            self.battle = Some(Battle::training(
-                self.map,
-                roster,
-                self.rng.next() as u64,
-            ));
-            self.tutorial = None;
             self.reward = None;
             self.reset_camera();
             self.go(Page::Fight);
@@ -711,7 +704,11 @@ impl Game {
                 return;
             }
             b.advance(Some(c));
-            if !b.drill && !b.training {
+            if b.drill {
+                self.event = self.event.max(b.cue);
+                return;
+            }
+            if !b.training {
                 self.replay.record(b);
             }
             if b.watching() {
@@ -727,7 +724,6 @@ impl Game {
             }
             self.event = self.event.max(b.cue);
             if let Some(outcome) = b.outcome {
-                if b.drill {self.drill();return;}
                 let rows = Self::career_rows(b);
                 let winner = match b.outcome {
                     Some(Outcome::Winner(t)) => Some(t),
@@ -887,8 +883,9 @@ impl Game {
                 if self.slot != 4 {
                     self.turn += (i32::from(k.r) - i32::from(k.l)) as f32 * 0.35;
                 }
-                if k.y {self.drill()}
-                else if k.a {
+                if k.y {
+                    self.start_part_preview()
+                } else if k.a {
                     self.designer.parts[self.slot] = self.candidate as u8;
                     self.go(Page::Desk);
                     self.row = self.slot
@@ -1075,8 +1072,7 @@ impl Game {
                 }
                 if k.start {
                     if self.battle.as_ref().is_some_and(|b| b.drill) {
-                        self.battle = None;
-                        self.go(Page::Parts)
+                        self.return_to_parts()
                     } else {
                         if let Some(tutorial) = &mut self.tutorial {
                             tutorial.pause();
@@ -1096,6 +1092,14 @@ impl Game {
                 }
             }
             Page::Pause => {
+                if self.battle.as_ref().is_some_and(|b| b.drill) {
+                    if k.start {
+                        self.return_to_parts();
+                    } else if k.a || k.b {
+                        self.go(Page::Fight);
+                    }
+                    return;
+                }
                 self.row = mv(self.row, v, 3);
                 if k.b || k.start || (k.a && self.row == 0) {
                     let complete = self.tutorial.as_mut().is_some_and(|t| t.resume(k.start));
@@ -1109,8 +1113,6 @@ impl Game {
                         Page::Bracket
                     } else if self.tutorial.take().is_some() || self.watching() {
                         Page::Brief
-                    } else if self.battle.as_ref().is_some_and(|b| b.drill) {
-                        Page::Parts
                     } else {
                         Page::Desk
                     };
@@ -1190,7 +1192,6 @@ mod name_tests {
             MatchMode::ALL,
             [
                 MatchMode::Tutorial,
-                MatchMode::Training,
                 MatchMode::Duel,
                 MatchMode::Duo,
                 MatchMode::Tournament,
@@ -1200,16 +1201,57 @@ mod name_tests {
     }
 
     #[test]
-    fn training_start_deploys_the_designer_and_two_stationary_targets() {
+    fn part_preview_uses_the_candidate_and_returns_to_it_without_equipping() {
         let mut g = Game::new(Garage::default(), 1);
-        g.mode = MatchMode::Training;
-        g.start();
+        let equipped = g.designer.clone();
+        let saved = g.garage.store(equipped.clone(), None).unwrap();
+        g.edit = Some(saved);
+        g.match_ids = vec![Some(saved), None];
+        g.map = 2;
+        g.mode = MatchMode::Duo;
+        g.watch = true;
+        g.lineup[0] = Design::target();
+        g.row = 3;
+        g.input(Key { a: true, ..Key::default() });
+        g.input(Key { right: true, ..Key::default() });
+        let candidate = g.candidate;
+        let design = g.preview();
+        assert_ne!(design, equipped);
+
+        g.input(Key { y: true, ..Key::default() });
         assert_eq!(g.page, Page::Fight);
-        let b = g.battle.as_ref().unwrap();
-        assert_eq!(b.bots.len(), 3);
-        assert!(b.training);
         assert!(g.tutorial.is_none());
-        assert_eq!((b.bots[0].team, b.bots[1].team, b.bots[2].team), (0, 1, 1));
+        let battle = g.battle.as_mut().unwrap();
+        assert_eq!(battle.map, PART_PREVIEW_MAP);
+        assert!(battle.drill && !battle.watching());
+        assert_eq!(battle.bots.len(), 2);
+        assert_eq!(battle.bots[0].d, design);
+        assert_eq!(battle.bots[1].d, Design { parts: [2, 2, 2, 0, 2], ..Design::target() });
+        battle.tick = crate::sim::MAX_TICKS - 1;
+        let bank = battle.bank;
+        for i in [0, 1, 0, 1, 0, 1, 0, 1] {
+            g.battle.as_mut().unwrap().bots[i].hp = 0;
+            for _ in 0..125 {
+                g.simulate(Cmd::default());
+                assert_eq!(g.page, Page::Fight);
+            }
+            let battle = g.battle.as_ref().unwrap();
+            assert_eq!(battle.bots[i].hp, battle.bots[i].max);
+            assert_eq!(battle.bank, bank);
+            assert!(battle.outcome.is_none());
+        }
+        g.go(Page::Pause);
+        g.input(Key { down: true, ..Key::default() });
+        g.input(Key { a: true, ..Key::default() });
+        assert_eq!(g.page, Page::Fight);
+        g.input(Key { start: true, ..Key::default() });
+        assert_eq!((g.page, g.slot, g.candidate), (Page::Parts, 3, candidate));
+        assert_eq!(g.preview(), design);
+        assert_eq!(g.designer, equipped);
+        assert_eq!((g.mode, g.map, g.watch), (MatchMode::Duo, 2, true));
+        let stats = &g.garage.entries[0].stats;
+        assert_eq!((stats.matches, stats.wins, stats.kills, stats.deaths), (0, 0, 0, 0));
+        assert!(g.battle.is_none() && g.finish.is_none() && g.reward.is_none() && !g.dirty);
     }
 
     #[test]
@@ -1563,19 +1605,18 @@ mod name_tests {
         // Cycling into the tutorial hides rows; the cursor clamps to the
         // valid action row instead of pointing at a hidden slot.
         g.row = 2;
-        g.input(Key { l: true, ..Key::default() }); // Duel -> Training
-        g.input(Key { l: true, ..Key::default() }); // Training -> Tutorial
+        g.input(Key { l: true, ..Key::default() }); // Duel -> Tutorial
         assert_eq!(g.mode, MatchMode::Tutorial);
         assert_eq!(g.row, 1);
         g.input(Key { r: true, ..Key::default() });
-        assert_eq!(g.mode, MatchMode::Training);
+        assert_eq!(g.mode, MatchMode::Duel);
         assert_eq!(g.row, 1);
 
         // Right stick changes the highlighted map option, not the mode.
         g.row = 1;
         g.input(Key { rs_right: true, ..Key::default() });
         assert_eq!(g.map, 1);
-        assert_eq!(g.mode, MatchMode::Training);
+        assert_eq!(g.mode, MatchMode::Duel);
         g.input(Key { rs_right: true, ..Key::default() });
         assert_eq!(g.map, 2);
         g.input(Key { rs_left: true, ..Key::default() });
@@ -1586,12 +1627,13 @@ mod name_tests {
         assert_eq!(g.map, 2);
 
         // Bumpers keep cycling the mode while the map row has focus.
-        g.input(Key { r: true, ..Key::default() }); // Training -> Duel
-        assert_eq!(g.mode, MatchMode::Duel);
+        g.input(Key { r: true, ..Key::default() });
+        assert_eq!(g.mode, MatchMode::Duo);
         assert_eq!(g.row, 1);
         assert_eq!(g.map, 2);
 
         // The driver toggle flips once per A/right-stick press.
+        g.input(Key { l: true, ..Key::default() });
         g.row = 2;
         g.input(Key { rs_right: true, ..Key::default() });
         assert!(g.watch);

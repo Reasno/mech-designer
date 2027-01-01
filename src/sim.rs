@@ -1674,6 +1674,9 @@ impl Battle {
             return;
         }
         self.settle();
+        if self.drill {
+            return;
+        }
         if self.last_standing && self.outcome.is_none()
             && self.tick > LAST_STANDING_OVERTIME
             && (self.tick - LAST_STANDING_OVERTIME) % 30 == 0
@@ -2377,6 +2380,15 @@ impl Battle {
         !guarded
     }
     pub fn settle(&mut self) {
+        if self.drill {
+            for bot in &mut self.bots {
+                if !bot.alive() && bot.dead == 0. {
+                    bot.dead = 2.;
+                    bot.respawn_hp = bot.max;
+                }
+            }
+            return;
+        }
         if self.last_standing {
             let mut lone = None;
             let mut survivors = 0;

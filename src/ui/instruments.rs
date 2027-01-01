@@ -134,7 +134,7 @@ impl Ui {
                 &if lesson {
                     "教学".into()
                 } else if b.drill {
-                    ["试驾","试驾","试驾","试射","试招"][g.slot.min(4)].into()
+                    "实战预览".into()
                 } else if b.is_training() {
                     "训练".into()
                 } else if spectator {
@@ -149,7 +149,9 @@ impl Ui {
                 self.rect(250, 62, 140, 27, DEEP);
                 self.centered(320, 65, mech_designer::flow::tournament::Tournament::round(game), 0, INK);
             }
-            if !b.drill && !lesson {
+            if b.drill {
+                self.centered(320, 37, "@start@ 退出预览", 0, PAPER);
+            } else if !lesson {
                 for (x, bot) in [(6, me), (390, &b.bots[me.target])] {
                     self.rect(x, 62, 244, 27, DEEP);
                     self.centered(x + 122, 65, &bot.d.name, 0, if bot.team == 0 { JADE } else { PEACH });
@@ -249,12 +251,12 @@ impl Ui {
             format!("冷却 25%  {:.1}s", me.overdrive)
         } else if burst_active {
             format!("{}觉醒  {:.1}s", me.d.burst_kind().name(), me.burst)
+        } else if !me.alive() {
+            "机体复活中".to_string()
         } else if b.shield_drill {
             "@l1@ 挡住蓄发".to_string()
         } else if b.drill {
-            "@start@ 返回工坊".to_string()
-        } else if !me.alive() {
-            "机体复活中".to_string()
+            String::new()
         } else if me.hot {
             "喷射过热".to_string()
         } else if me.meter >= 100. {

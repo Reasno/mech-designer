@@ -37,7 +37,6 @@ impl Ui {
         let driver = if watching { "AI 观战" } else if numbered { "驾驶 01 号" } else { "玩家驾驶" };
         let action = match g.mode {
             MatchMode::Tutorial => "开始教学",
-            MatchMode::Training => "开始训练",
             MatchMode::Tournament => "生成对阵",
             _ if watching => "开始观战",
             _ => "出击",
@@ -93,7 +92,6 @@ impl Ui {
             self.txt(398, 184, g.mode.title(), 2, PAPER);
             let rules: &[&str] = match g.mode {
                 MatchMode::Tutorial => &["按提示练习驾驶", "两台静止靶机", "不限时"],
-                MatchMode::Training => &["两台靶机不会还手", "不限时，无对战结算"],
                 MatchMode::Tournament => &["八台机甲参赛", "三轮单败淘汰", "驾驶夺冠可获 S 级"],
                 MatchMode::LastStanding => &["四机各自为战", "最后幸存者获胜", "180 秒后持续损失耐久", "S 级：获胜且有击坠"],
                 _ if watching => &["全部机体由 AI 驾驶", "@l1@ / @r1@ 切换机体", "右摇杆转动镜头"],
