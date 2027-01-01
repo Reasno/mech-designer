@@ -245,16 +245,16 @@ fn flight_commits_at_both_ends_and_defense_opens_late() {
     b.advance(Some(Cmd { jump: true, ..empty }));
     assert_eq!(b.bots[0].act, Action::Takeoff);
     assert!(b.bots[0].y > 0.);
-    b.advance(Some(Cmd { dash: true, jump: true, guard: true, skill: true, ..empty }));
+    b.advance(Some(Cmd { leap: true, jump: true, guard: true, skill: true, ..empty }));
     assert_eq!(b.bots[0].act, Action::Takeoff);
     assert!(!b.bots[0].guard && b.casts.is_empty());
     for _ in 0..15 {
         b.advance(Some(empty));
         if b.bots[0].act != Action::Takeoff { break; }
     }
-    assert_eq!(b.bots[0].act, Action::Dash, "second B is buffered until liftoff ends");
+    assert_eq!(b.bots[0].act, Action::Leap, "second B is buffered until liftoff ends");
 
-    for _ in 0..75 {
+    for _ in 0..90 {
         b.advance(Some(empty));
         if b.bots[0].act == Action::Land { break; }
     }

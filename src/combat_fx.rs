@@ -624,7 +624,7 @@ fn render(b: Visuals<'_>, cam: r::Camera3D, alpha: f32, atlas: r::Texture2D, glo
         if b.act == Action::Melee {
             pen.cut(b);
         }
-        if matches!(b.act, Action::Dash | Action::Step) || b.vy > 1. {
+        if matches!(b.act, Action::Dash | Action::Step | Action::Leap) || b.vy > 1. {
             pen.jets(b);
         }
         if b.shield > 0. || b.guard || b.protect > 0. {

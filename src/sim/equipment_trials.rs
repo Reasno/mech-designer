@@ -116,14 +116,13 @@ fn core_signature_is_available_without_a_wingman() {
         let mut b = rig([3, 2, 0, 0, 0], duo);
         b.bots[j].x = 0.52;
         b.bots[j].z = -3.6;
-        let [x, _, z] = b.bots[j].pos();
         b.advance(Some(Cmd {
             dash: true,
             z: 1.,
             ..Default::default()
         }));
-        assert!(b.bots[0].shoulder_striking());
-        assert!((b.bots[j].x - x).hypot(b.bots[j].z - z) > 1.8);
+        assert!(b.bots[0].shoulder_charging());
+        assert_eq!(b.bots[j].recovery, Some(Recovery::Launched));
         for core in [4, 5] {
             let mut b = rig([core, 2, 0, 0, 0], duo);
             run(&mut b, Cmd::default(), 36);
@@ -147,6 +146,143 @@ fn core_signature_is_available_without_a_wingman() {
         }
     }
 }
+#[test]
+fn iron_shoulder_replaces_the_second_confirmed_melee_beat() {
+    for (core, middle) in [(2, 1), (3, SHOULDER_BEAT)] {
+        let mut battle = rig([core, 2, 1, 0, 0], false);
+        battle.bots[1].z = -2.7;
+        let mut beats = Vec::new();
+        let mut hp = battle.bots[1].hp;
+        for _ in 0..48 {
+            battle.advance(Some(Cmd { melee: true, ..Default::default() }));
+            if battle.bots[1].hp < hp {
+                beats.push(battle.bots[0].melee_step);
+                hp = battle.bots[1].hp;
+            }
+        }
+        assert_eq!(beats, [0, middle, 2]);
+        assert_eq!(battle.bots[1].recovery, Some(Recovery::Launched));
+    }
+}
+
+#[test]
+fn every_core_and_drive_shortens_landing_after_a_leap_or_dive() {
+    let short = (crate::parts::DB.slots[1][5].n("landing") + 0.14) * 0.45;
+    for core in 0..6 {
+        for drive in 0..6 {
+            for second_b in [None, Some(7), Some(28)] {
+                let mut battle = rig([core, 5, drive, 0, 0], false);
+                // The floating base must not turn the dive into a glide.
+                battle.advance(Some(Cmd { jump: true, rise: true, ..Default::default() }));
+                let mut dove = false;
+                let mut landing = None;
+                let mut apex: f32 = 0.;
+                let start = battle.bots[0].z;
+                for tick in 1..180 {
+                    battle.advance(Some(Cmd {
+                        x: if tick == 28 { 1. } else { 0. },
+                        jump: second_b == Some(tick),
+                        leap: second_b == Some(7) && tick == 7,
+                        dive: second_b == Some(28) && tick == 28,
+                        rise: tick < 22 || second_b == Some(tick),
+                        ..Default::default()
+                    }));
+                    let player = &battle.bots[0];
+                    apex = apex.max(player.y);
+                    if player.diving() {
+                        dove = true;
+                        assert!(player.vy < -10.);
+                        assert!(player.vz > 0. && player.vx.abs() < 0.01, "dive aims at the target");
+                    }
+                    if player.act == Action::Land {
+                        landing = Some(player.land_span);
+                        break;
+                    }
+                }
+                assert_eq!(dove, second_b == Some(28), "core {core}, drive {drive}");
+                let landing = landing.expect("lands after the maneuver");
+                if second_b.is_some() {
+                    assert!((landing - short).abs() < 0.001, "core {core}, drive {drive}: {landing}");
+                } else {
+                    assert!(landing > short, "core {core}, drive {drive}: {landing}");
+                }
+                if second_b == Some(7) {
+                    assert!(apex > 2.5, "leap has a high arc: {apex}");
+                    assert!(battle.bots[0].z - start > 4., "leap closes distance");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn iron_shoulder_leap_stops_in_melee_range_without_ramming_and_can_dive() {
+    for dive in [false, true] {
+        let mut battle = rig([3, 2, 1, 0, 0], false);
+        battle.bots[1].z = 0.;
+        let hp = battle.bots[1].hp;
+        battle.advance(Some(Cmd { jump: true, ..Default::default() }));
+        run(&mut battle, Cmd::default(), 6);
+        battle.advance(Some(Cmd { jump: true, leap: true, ..Default::default() }));
+        run(&mut battle, Cmd::default(), 23);
+        assert_eq!(battle.bots[0].act, Action::Leap);
+        if dive {
+            battle.advance(Some(Cmd { jump: true, dive: true, ..Default::default() }));
+            assert!(battle.bots[0].diving());
+        } else {
+            run(&mut battle, Cmd::default(), 55);
+            assert_eq!(battle.bots[1].hp, hp);
+            assert!((battle.bots[0].z + 1.15).abs() < 0.05);
+        }
+    }
+}
+
+#[test]
+fn iron_shoulder_holding_l2_rams_at_melee_range_without_b() {
+    for (core, held) in [(3, true), (3, false), (2, true)] {
+        let mut battle = rig([core, 2, 1, 0, 0], false);
+        battle.bots[1].z = -2.85;
+        let hp = battle.bots[1].hp;
+        battle.advance(Some(Cmd { step: true, step_held: true, ..Default::default() }));
+        assert_eq!(battle.bots[1].hp, hp);
+        run(&mut battle, Cmd { step_held: held, ..Default::default() }, 18);
+        let hits = core == 3 && held;
+        assert_eq!(battle.bots[1].hp < hp, hits);
+        assert_eq!(battle.bots[1].recovery, hits.then_some(Recovery::Launched));
+    }
+}
+
+#[test]
+fn late_airborne_press_takes_priority_over_twin_pulse() {
+    let mut battle = rig([2, 2, 4, 0, 0], false);
+    battle.bots[0].y = 3.;
+    battle.advance(Some(Cmd { dash: true, ..Default::default() }));
+    assert!(battle.bots[0].equipment.pulse > 0.);
+    battle.advance(Some(Cmd { jump: true, dive: true, ..Default::default() }));
+    assert!(battle.bots[0].diving());
+    assert_eq!(battle.bots[0].equipment.pulse, 0.);
+}
+
+#[test]
+fn dive_stops_at_close_enemy_and_only_iron_shoulder_knocks_it_down() {
+    for (core, protected) in [(2, false), (3, false), (3, true)] {
+        let mut battle = rig([core, 2, 1, 0, 0], false);
+        battle.bots[0].y = 2.5;
+        battle.bots[1].z = -3.65;
+        if protected {
+            battle.bots[1].shield = 200.;
+            battle.bots[1].shield_t = 1.;
+        }
+        let hp = battle.bots[1].hp;
+        battle.advance(Some(Cmd { jump: true, dive: true, ..Default::default() }));
+        run(&mut battle, Cmd::default(), 16);
+        assert_eq!(battle.bots[1].recovery, (core == 3 && !protected).then_some(Recovery::Launched));
+        assert_eq!(battle.bots[1].hp < hp, core == 3 && !protected);
+        assert!(battle.bots[0].z <= -3.64);
+        assert_eq!(battle.bots[0].act, Action::Land);
+    }
+}
+
 #[test]
 fn six_bases_change_the_response_to_movement_in_both_modes() {
     let forward = Cmd {

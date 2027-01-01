@@ -148,6 +148,8 @@ impl App {
             rs_left: r_axis.0 < 0 && r_axis.0 != self.prior_r_axis.0,
             rs_right: r_axis.0 > 0 && r_axis.0 != self.prior_r_axis.0,
         };
+        let charge = k.b && held(B::L2);
+        let double_b = self.clock - self.last_jump <= 0.26;
         let mut c = Cmd {
             x: if sx.abs() > 0.01 {
                 sx
@@ -164,12 +166,14 @@ impl App {
             sub: held(B::R1),
             skill: edge(B::R2),
             skill_held: held(B::R2),
-            step: edge(B::L2),
+            step: edge(B::L2) && !charge,
             step_held: held(B::L2),
             guard: held(B::L1),
-            jump: k.b,
+            jump: k.b && !charge,
             rise: held(B::B),
-            dash: k.b && self.clock - self.last_jump <= 0.26,
+            dash: charge,
+            leap: k.b && !charge && double_b,
+            dive: k.b && !charge && !double_b,
             lock: k.y,
             burst: k.select,
         };
@@ -201,13 +205,15 @@ impl App {
                 }
             }
         } else if old == Page::Fight && self.g.page == Page::Fight {
-            if k.b {
+            if c.jump {
                 self.last_jump = self.clock
             }
             self.g.update_camera(f.mapped.sticks[1], dt);
             let p = &mut self.pending;
             p.jump |= c.jump;
             p.dash |= c.dash;
+            p.leap |= c.leap;
+            p.dive |= c.dive;
             p.step |= c.step;
             p.lock |= c.lock;
             p.skill |= c.skill;
@@ -221,6 +227,8 @@ impl App {
                 if first {
                     c.jump = p.jump;
                     c.dash = p.dash;
+                    c.leap = p.leap;
+                    c.dive = p.dive;
                     c.step = p.step;
                     c.lock = p.lock;
                     c.skill = p.skill;
@@ -233,6 +241,8 @@ impl App {
                 } else {
                     c.jump = false;
                     c.dash = false;
+                    c.leap = false;
+                    c.dive = false;
                     c.step = false;
                     c.lock = false;
                     c.skill = false;
@@ -543,6 +553,8 @@ impl App {
                     })
                     .into();
                 state["action"] = format!("{:?}", me.act).into();
+                state["height"] = me.y.into();
+                state["diving"] = me.diving().into();
                 state["recoveryCancel"] = me.recovery_can_cancel().into();
                 state["fuel"] = me.fuel.into();
                 state["subReady"] = (me.cd[1]<=0.).into();

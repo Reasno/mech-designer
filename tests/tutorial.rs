@@ -81,7 +81,7 @@ fn tutorial_runs_in_order_without_moving_targets_or_writing_progress() {
     g.simulate(jump);
     hold_until(&mut g, rise, Lesson::Dash, 100);
     g.simulate(idle);
-    let double_tap = Cmd { dash: true, ..jump };
+    let double_tap = Cmd { leap: true, ..jump };
     g.simulate(double_tap);
     assert_eq!(
         lesson(&g),
@@ -90,10 +90,20 @@ fn tutorial_runs_in_order_without_moving_targets_or_writing_progress() {
     );
     g.simulate(idle);
     g.simulate(double_tap);
-    assert_eq!(lesson(&g), Lesson::Step);
-    assert_eq!(g.battle.as_ref().unwrap().bots[0].act, Action::Dash);
+    assert_eq!(lesson(&g), Lesson::Dive);
+    assert_eq!(g.battle.as_ref().unwrap().bots[0].act, Action::Leap);
     for _ in 0..30 {
         g.simulate(idle);
+    }
+    assert_eq!(lesson(&g), Lesson::Dive);
+    g.simulate(Cmd { dive: true, ..jump });
+    assert_eq!(lesson(&g), Lesson::Step);
+    assert!(g.battle.as_ref().unwrap().bots[0].diving());
+    for _ in 0..90 {
+        g.simulate(idle);
+        if g.battle.as_ref().unwrap().bots[0].act == Action::Idle {
+            break;
+        }
     }
     g.simulate(Cmd { step: true, ..idle });
     assert_eq!(lesson(&g), Lesson::Step);

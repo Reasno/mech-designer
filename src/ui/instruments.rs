@@ -231,7 +231,7 @@ impl Ui {
             format!("增伤 {:.1}s",me.rally)
         } else if me.act == Action::GuardBreak && me.alive() {
             "防御崩溃".to_string()
-        } else if me.shoulder_striking() {
+        } else if me.shoulder_charging() || me.shoulder_striking() {
             "铁肩撞击".to_string()
         } else if me.grapple_owner().is_some() {
             "钩索牵引".to_string()

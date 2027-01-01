@@ -155,26 +155,32 @@ mod tests {
     }
 
     #[test]
-    fn shoulder_contact_automatically_lands_one_lateral_strike() {
+    fn shoulder_charge_continues_through_enemies_in_its_path() {
         for duo in [false, true] {
             let mut b = drill(duo, 2.1);
             let j = b.bots[0].target;
-            b.bots[j].x = 0.6;
-            let start = b.bots[j].pos();
-            let hp = b.bots[j].hp;
+            b.bots[j].x = -0.5;
+            b.bots[0].d.parts[2] = 1;
+            if duo {
+                b.bots[3].x = -0.35;
+                b.bots[3].z = b.bots[j].z + 0.65;
+                b.bots[1].x = 0.;
+                b.bots[1].z = b.bots[j].z - 0.9;
+            }
+            let hp: Vec<_> = b.bots.iter().map(|bot| bot.hp).collect();
             b.advance(Some(Cmd { dash: true, z: 1., ..Cmd::default() }));
             for _ in 0..22 {
-                if b.bots[0].shoulder_striking() { break; }
+                if b.bots[j].act == Action::Down { break; }
                 frames(&mut b, 1);
             }
-            assert!(b.bots[0].shoulder_striking(), "dash contacts the right shoulder");
-            let shifted = (b.bots[j].x - start[0]).hypot(b.bots[j].z - start[2]);
-            let damage = hp - b.bots[j].hp;
-            println!("shoulder duo={duo}: {damage} damage, {shifted:.2}H lateral shove");
-            assert!(damage >= 80 && (1.95..2.05).contains(&shifted));
-            frames(&mut b, 24);
-            assert!(!b.bots[0].shoulder_striking());
-            assert_eq!(hp - b.bots[j].hp, damage);
+            assert_eq!(b.bots[j].recovery, Some(Recovery::Launched));
+            assert!(b.bots[0].shoulder_charging());
+            frames(&mut b, 90);
+            assert_eq!(hp[j] - b.bots[j].hp, 89, "one contact per charge");
+            if duo {
+                assert_eq!(hp[3] - b.bots[3].hp, 89, "second enemy on the path");
+                assert_eq!(hp[1], b.bots[1].hp, "ally on the path");
+            }
         }
     }
 

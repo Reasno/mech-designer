@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Recovery {
     Launched,
     Rising,
@@ -83,7 +83,9 @@ impl Battle {
         b.recovery = Some(Recovery::Launched);
         b.act = Action::Down;
         b.landing_overlap = 0.;
-        b.takeoff_dash = false;
+        b.takeoff_leap = false;
+        b.equipment.diving = false;
+        b.equipment.fast_landing = false;
         b.hold = 0.58;
         b.vy = 3.8;
         (b.dx, b.dz) = away;

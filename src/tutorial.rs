@@ -12,6 +12,7 @@ pub enum Lesson {
     Jump,
     Rise,
     Dash,
+    Dive,
     Step,
     Boost,
     Main,
@@ -25,11 +26,12 @@ pub enum Lesson {
 }
 
 impl Lesson {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Move,
         Self::Jump,
         Self::Rise,
         Self::Dash,
+        Self::Dive,
         Self::Step,
         Self::Boost,
         Self::Main,
@@ -49,8 +51,9 @@ impl Lesson {
             Self::Move => ("移动", "推左摇杆或按方向键，让机体走一段。"),
             Self::Jump => ("跳跃", "在地面点按 @b@，跳离地面。"),
             Self::Rise => ("喷射升空", "松开 @b@，再按住 @b@ 持续向上飞。"),
-            Self::Dash => ("喷射冲刺", "快速点按两次 @b@，向前冲刺。"),
-            Self::Step => ("侧步", "冲刺结束后，按住方向，再点按 @l2@。"),
+            Self::Dash => ("大跳近身", "快速点按两次 @b@，跳向锁定靶机。"),
+            Self::Dive => ("空中俯冲", "按住 @b@ 升空，松开后在空中再点按 @b@。"),
+            Self::Step => ("侧步", "落地后，按住方向，再点按 @l2@。"),
             Self::Boost => ("持续加速", "长按 @l2@ 加速，燃料会持续下降。"),
             Self::Main => ("主武装", "按 @a@，发射一次主武装。"),
             Self::Sub => ("副武装", "按 @r1@，等副武装出膛。"),
@@ -64,7 +67,7 @@ impl Lesson {
     }
     fn held(self, c: Cmd) -> bool {
         match self {
-            Self::Jump | Self::Rise | Self::Dash => c.rise || c.jump,
+            Self::Jump | Self::Rise | Self::Dash | Self::Dive => c.rise || c.jump,
             Self::Boost => c.step || c.step_held,
             Self::Main => c.shoot,
             Self::Sub => c.sub,
@@ -78,7 +81,7 @@ impl Lesson {
 pub struct Tutorial {
     pub lesson: Lesson,
     released: bool,
-    dash_tapped: bool,
+    leap_tapped: bool,
     progress: f32,
     manual_pause: bool,
 }
@@ -88,7 +91,7 @@ impl Default for Tutorial {
         Self {
             lesson: Lesson::Move,
             released: true,
-            dash_tapped: false,
+            leap_tapped: false,
             progress: 0.,
             manual_pause: false,
         }
@@ -136,8 +139,13 @@ impl Tutorial {
                     // Start a fresh double tap here, independent of the previous lesson.
                     c.jump = input.jump;
                     c.rise = input.rise;
-                    c.dash = self.dash_tapped && input.dash;
-                    self.dash_tapped |= input.jump;
+                    c.leap = self.leap_tapped && input.leap;
+                    self.leap_tapped |= input.jump;
+                }
+                Lesson::Dive => {
+                    c.jump = input.jump;
+                    c.rise = input.rise;
+                    c.dive = input.dive;
                 }
                 Lesson::Step => c.step = input.step && c.x.hypot(c.z) > 0.05,
                 Lesson::Boost => {
@@ -177,7 +185,8 @@ impl Tutorial {
                 }
                 self.progress >= 27.
             }
-            Lesson::Dash => c.dash && me.act == Action::Dash && moved > 0.01,
+            Lesson::Dash => me.act == Action::Leap,
+            Lesson::Dive => me.diving(),
             Lesson::Step => me.aim_gen != aim && moved > 0.01,
             Lesson::Boost => {
                 if self.progress >= BOOST_PRACTICE_TICKS {
@@ -208,7 +217,7 @@ impl Tutorial {
         if done {
             self.lesson = Lesson::ALL[self.lesson.number()];
             self.released = !self.lesson.held(input);
-            self.dash_tapped = false;
+            self.leap_tapped = false;
             self.progress = 0.;
             if self.lesson == Lesson::Burst {
                 b.bots[0].meter = 100.;

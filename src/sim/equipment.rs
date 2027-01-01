@@ -20,7 +20,10 @@ pub(super) struct Equipment {
     pub last_target: Option<usize>,
     pub brake: f32,
     pub last_gun: Option<bool>,
-    pub ram: bool,
+    pub ram_hits: u8,
+    pub shoulder_rush: bool,
+    pub fast_landing: bool,
+    pub diving: bool,
     pub tether: Option<(usize, f32)>,
     pub hook_follow: Option<(usize, u32)>,
     pub hook_recover_until: u32,
@@ -41,6 +44,13 @@ pub(super) struct Equipment {
 impl Bot {
     pub fn shoulder_striking(&self) -> bool {
         self.act == Action::Melee && self.melee_step == SHOULDER_BEAT
+    }
+    pub fn shoulder_charging(&self) -> bool {
+        self.d.parts[0] == 3
+            && (self.act == Action::Dash || (self.act == Action::Step && self.equipment.shoulder_rush))
+    }
+    pub fn diving(&self) -> bool {
+        self.act == Action::Dash && self.equipment.diving
     }
     pub fn grapple_owner(&self) -> Option<usize> {
         self.equipment.tether.map(|(owner, _)| owner)
@@ -67,9 +77,6 @@ impl Bot {
         ] {
             dec(q)
         }
-        if self.act != Action::Dash {
-            e.ram = false
-        }
         if matches!(
             self.act,
             Action::Down | Action::GuardBreak | Action::Stagger
@@ -78,6 +85,8 @@ impl Bot {
             e.pulse = 0.;
             e.glide = 0.;
             e.brake = 0.;
+            e.diving = false;
+            e.fast_landing = false;
         }
         let moving = c.x.hypot(c.z) > 0.12;
         let quiet =
@@ -170,7 +179,8 @@ impl Bot {
         let e = &mut self.equipment;
         e.steer = true;
         e.spool = 0.;
-        e.ram = !step && self.d.parts[0] == 3;
+        e.ram_hits = 0;
+        e.diving = false;
         if step && self.d.parts[1] == 0 {
             e.skid = self.hold + 0.18;
         }
@@ -205,6 +215,38 @@ impl Bot {
             self.hold = self.hold.max(2. * DT);
             self.fuel = (self.fuel - 18. * DT).max(0.);
         }
+    }
+}
+
+impl Battle {
+    pub(super) fn shoulder_contacts(&self, attacker: usize, [dx, dz]: [f32; 2]) -> u8 {
+        let a = &self.bots[attacker];
+        let from = a.old;
+        let to = [a.x, a.y, a.z];
+        let advance = ((to[0] - from[0]) * dx + (to[2] - from[2]) * dz).max(0.);
+        let reach = SHOULDER_CHARGE.reach;
+        let map = self.cover.layout(self.map);
+        let mut hits = 0;
+        for (j, b) in self.bots.iter().enumerate() {
+            let bit = 1 << j;
+            if b.team == a.team || !b.alive() || b.protect > 0. || b.act == Action::Down
+                || a.equipment.ram_hits & bit != 0
+            {
+                continue;
+            }
+            let (x, z) = (b.x - from[0], b.z - from[2]);
+            let ahead = x * dx + z * dz;
+            let lateral = x * dz - z * dx;
+            let t = (ahead / advance.max(0.001)).clamp(0., 1.);
+            let height = from[1] + (to[1] - from[1]) * t;
+            if ahead >= -0.12 && ahead <= advance + reach && lateral.abs() <= 0.82
+                && (height - b.y).abs().min((to[1] - b.y).abs()) < 0.8
+                && arena::clear(map, a.pos(), b.pos())
+            {
+                hits |= bit;
+            }
+        }
+        hits
     }
 }
 

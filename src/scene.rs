@@ -124,6 +124,10 @@ fn battle_pose(u: &mech_designer::sim::Bot, i: usize, casts: &[mech_designer::si
             ((tick - u.melee_born) as f32 + alpha)
                 / mech_designer::sim::MELEE[u.melee_step as usize].end as f32,
         ),
+        Action::Dash if u.shoulder_charging() => ("shoulder_charge", 1. - u.hold / 0.40),
+        Action::Step if u.shoulder_charging() => ("shoulder_charge", 0.5),
+        Action::Leap => ("jump", ((7.2 - u.vy) / 16.).clamp(0., 1.)),
+        Action::Dash if u.diving() => ("dash", 1. - u.hold / 0.40),
         Action::Step | Action::Dash => ("dash", 1. - u.hold / 0.35),
         Action::Takeoff => ("jump", 0.35 * (1. - u.hold / mech_designer::sim::TAKEOFF_TIME)),
         Action::Land => (

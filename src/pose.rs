@@ -177,7 +177,7 @@ pub fn recoil(base: usize, keys: [f32; 5]) -> Pose {
 
 pub fn battle(u: &Bot, clip: &str, t: f32, alpha: f32) -> Pose {
     let t = t.clamp(0., 1.);
-    let mut p = react(sample(if clip == "shoulder" { "dash" } else { clip }, t));
+    let mut p = react(sample(if matches!(clip, "shoulder" | "shoulder_charge") { "dash" } else { clip }, t));
     let base = u.d.parts[1] as usize;
     let biped = base < 4;
     match clip {
@@ -266,8 +266,14 @@ pub fn battle(u: &Bot, clip: &str, t: f32, alpha: f32) -> Pose {
             p.reach(1, -0.23 * (1. - t), -0.24 * kick);
             p.pod = -0.14 * kick;
         }
-        "shoulder" => {
-            let strike = (1. - t).powi(2);
+        "shoulder" | "shoulder_charge" => {
+            let strike = if clip == "shoulder_charge" {
+                p.pitch += if u.diving() { 0.45 } else { 0.18 };
+                0.85
+            } else {
+                let impact = MELEE[u.melee_step as usize].hit as f32 / MELEE[u.melee_step as usize].end as f32;
+                if t < impact { t / impact } else { ((1. - t) / (1. - impact)).powi(2) }
+            };
             p.twist = 0.72 * strike;
             p.reach(1, -0.93 * strike, -0.72 * strike);
             p.reach(0, 0.30 * strike, -0.43 * strike);
@@ -311,6 +317,9 @@ pub fn battle(u: &Bot, clip: &str, t: f32, alpha: f32) -> Pose {
             }
         }
         "jump" | "dash" | "return" | "down" => {
+            if clip == "dash" && u.diving() {
+                p.pitch += 0.45;
+            }
             for side in 0..2 {
                 p.knees[side] = 0.72 * (-p.hips[side]).max(0.) + 0.18 * p.hips[side].abs();
                 p.ankles[side] = -0.3 * p.hips[side];
