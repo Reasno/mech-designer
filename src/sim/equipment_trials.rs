@@ -482,7 +482,7 @@ mod parry_and_control {
     }
 
     #[test]
-    fn pulse_secondary_roots_and_heavy_beam_slows() {
+    fn pulse_secondary_roots_and_shield_blocks_control() {
         let mut b = rig([2, 2, 0, 0, 3], false);
         b.bots[0].x=0.; b.bots[0].z=-2.; b.bots[1].x=0.; b.bots[1].z=2.;
         b.fire(0,true);
@@ -490,12 +490,9 @@ mod parry_and_control {
         assert!(b.bots[1].root > 0.8);
         assert_eq!(b.bots[1].control_scale(),0.);
 
-        let mut gun = rig([2, 2, 0, 3, 2], false);
-        gun.fire(0, false);
-        assert!(gun.shots[0].slow_time > 0.);
-        gun.bots[1].shield = 100.;
-        gun.bots[1].apply_slow(1., 0.5);
-        assert_eq!(gun.bots[1].slow, 0.);
+        b.bots[1].shield = 100.;
+        b.bots[1].apply_slow(1., 0.5);
+        assert_eq!(b.bots[1].slow, 0.);
     }
 
     #[test]

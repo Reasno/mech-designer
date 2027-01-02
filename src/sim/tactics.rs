@@ -17,7 +17,8 @@ pub(super) fn first_wall(
         let (x, z) = wall.yaw.sin_cos();
         let offset = (start[0] - center[0]) * x + (start[2] - center[2]) * z;
         let travel = (end[0] - start[0]) * x + (end[2] - start[2]) * z;
-        if travel.abs() < 0.00001 { return None; }
+        // Positive normal faces the direction chosen when the wall was cast.
+        if offset < 0. || travel >= -0.00001 { return None; }
         let t = -offset / travel;
         if !(0. ..=1.).contains(&t) { return None; }
         let q = techniques::forward(start, end, t);
@@ -58,7 +59,7 @@ impl Battle {
                 || victim.guard || victim.protect > 0.
                 || (source.y - victim.y).abs() >= 1.5
                 || !arena::clear(map, victim.pos(), source.pos())
-                || first_wall(&self.casts, self.tick, victim.pos(), source.pos()).is_some()
+                || first_wall(&self.casts, self.tick, source.pos(), victim.pos()).is_some()
             {
                 continue;
             }
@@ -106,6 +107,113 @@ mod tests {
 
     fn frames(b: &mut Battle, n: usize) {
         for _ in 0..n { b.advance(Some(Cmd::default())); }
+    }
+
+    #[test]
+    fn disc_tracks_ground_strafe_but_fast_movement_evades() {
+        for (action, step_x, step_y, guided, expected) in [
+            (Action::Idle, 0.08, 0., false, false),
+            (Action::Idle, 0.08, 0., true, true),
+            (Action::Dash, 0.23, 0., true, false),
+            (Action::Leap, 0.08, 0.06, true, false),
+        ] {
+            let mut b = drill(false, 9.);
+            b.bots[0].d.parts[3] = 2;
+            let hp = b.bots[1].hp;
+            b.fire(0, true);
+            assert!(b.shots[0].home);
+            b.shots[0].home = guided;
+            for _ in 0..43 {
+                b.bots[1].act = action;
+                b.bots[1].x += step_x;
+                b.bots[1].y += step_y;
+                b.tick += 1;
+                b.projectiles();
+            }
+            println!("{action:?} guided={guided}: damage {}", hp - b.bots[1].hp);
+            assert_eq!(b.bots[1].hp < hp, expected, "{action:?}, guided={guided}");
+        }
+    }
+
+    #[test]
+    fn cutter_hits_once_per_leg_and_catching_it_resets_only_secondary() {
+        for blocked in [false, true] {
+            let mut b = drill(true, 4.5);
+            if blocked {
+                b.special(0);
+                frames(&mut b, 25);
+            }
+            b.bots[0].d.parts[3] = 4;
+            b.bots[0].cd[0] = 0.7;
+            let hp = b.bots[2].hp;
+            b.fire(0, true);
+            assert!(b.bots.iter().all(|bot| bot.shield == 0.));
+            let cd = b.bots[0].cd[1];
+            for _ in 0..58 {
+                b.tick += 1;
+                b.projectiles();
+            }
+            let damage = hp - b.bots[2].hp;
+            let power = b.bots[0].d.p(3).n("sub_damage");
+            assert!(damage > 0 && damage as f32 <= power * (1. - CUTTER_RETURN_SHARE));
+            assert_eq!(b.bots[0].cd[1], cd);
+            if !blocked {
+                b.bots[0].x = 0.4;
+            }
+            for _ in 0..40 {
+                b.tick += 1;
+                b.projectiles();
+            }
+            assert!(b.shots.is_empty());
+            assert_eq!(b.bots[0].cd[1], if blocked { cd } else { 0. });
+            assert_eq!(b.bots[0].cd[0], 0.7);
+            if blocked {
+                assert!(b.casts[0].wall_hp < 200.);
+            } else {
+                let return_damage = hp - damage - b.bots[2].hp;
+                println!("cutter damage: outbound {damage}, return {return_damage}");
+                assert!(return_damage > damage);
+                assert!(return_damage as f32 <= power * CUTTER_RETURN_SHARE);
+            }
+        }
+    }
+
+    #[test]
+    fn main_fire_leaves_control_to_secondary() {
+        for arm in [0, 2, 3, 4] {
+            let mut b = drill(false, 4.5);
+            b.bots[0].d.parts[3] = arm;
+            let hp = b.bots[1].hp;
+            b.fire(0, false);
+            for _ in 0..52 {
+                b.tick += 1;
+                b.projectiles();
+            }
+            let target = &b.bots[1];
+            assert!(target.hp < hp, "arm {arm}");
+            assert_eq!((target.root, target.slow, target.breach), (0., 0., 0.));
+        }
+    }
+
+    #[test]
+    fn scatter_second_wave_reaims_after_the_first_wave() {
+        let mut b = drill(false, 6.);
+        b.bots[0].d.parts[3] = 5;
+        let hp = b.bots[1].hp;
+        b.fire(0, true);
+        // Leave the first lane before it can reach us, while staying within
+        // the second wave's correction cone.
+        b.bots[1].x = 1.7;
+        for _ in 0..43 {
+            b.tick += 1;
+            b.projectiles();
+        }
+        assert_eq!(b.releases.len(), 2);
+        assert!(b.releases[0].v[0].abs() < 0.01);
+        assert!(b.releases[1].v[0] > 4.);
+        assert!(b.bots[1].hp < hp);
+        assert!((hp - b.bots[1].hp) as f32 <= b.bots[0].d.p(3).n("sub_damage") / 2.);
+        println!("scatter damage after crossing the first lane: {}", hp - b.bots[1].hp);
     }
 
     #[test]
@@ -185,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn wall_blocks_both_sides_reflects_discs_and_can_break() {
+    fn wall_blocks_front_only_reflects_discs_and_can_break() {
         let mut b = drill(false, 5.5);
         b.special(0);
         frames(&mut b, 25);
@@ -194,16 +302,15 @@ mod tests {
         let from = [center[0], center[1] + WALL_HEIGHT + 0.1, -2.];
         assert!(first_wall(&b.casts, b.tick, from, [from[0], from[1], 3.]).is_none());
         let start_hp = [b.bots[0].hp, b.bots[1].hp];
-        for i in 0..2 {
-            b.fire(i, false);
-            frames(&mut b, 22);
-            assert_eq!([b.bots[0].hp, b.bots[1].hp], start_hp);
-        }
+        b.fire(0, false);
+        frames(&mut b, 22);
+        assert!(b.bots[1].hp < start_hp[1]);
+        assert_eq!(b.casts[0].wall_hp, 200.);
+        b.bots[1].d.parts[3] = 2;
+        b.fire(1, true);
+        for _ in 0..14 { b.projectiles(); }
+        assert!(b.shots.iter().any(|s| s.kind == 2 && s.bounce == 0 && s.v[2] > 0.));
         assert!(b.casts[0].wall_hp < 140.);
-        b.bots[0].d.parts[3] = 2;
-        b.fire(0, true);
-        for _ in 0..10 { b.projectiles(); }
-        assert!(b.shots.iter().any(|s| s.kind == 2 && s.bounce == 0 && s.v[2] < 0.));
         b.bots[1].d.parts[4] = 2;
         b.special(1);
         let final_age = b.casts[1].final_age();
@@ -213,6 +320,29 @@ mod tests {
         assert!((b.casts[1].end[2] - center[2]).abs() < 0.01);
         for _ in 0..36 { b.advance(Some(Cmd { z: 1., ..Cmd::default() })); }
         assert!(b.bots[0].z > center[2]);
+    }
+
+    #[test]
+    fn wall_direction_stays_fixed_when_the_caster_crosses_it() {
+        for friendly in [false, true] {
+            let mut b = drill(true, 5.5);
+            b.special(0);
+            frames(&mut b, 25);
+            let center = b.casts[0].wall(b.tick).unwrap();
+            let shooter = if friendly { 0 } else { 2 };
+            let target = if friendly { 2 } else { 0 };
+            b.bots[shooter].z = center[2] + 2.;
+            b.bots[target].z = center[2] - 2.;
+            b.bots[shooter].target = target;
+            b.bots[shooter].d.parts[4] = 2;
+            let hp = b.bots[target].hp;
+            b.special(shooter);
+            let age = b.casts[1].final_age();
+            frames(&mut b, age as usize + 1);
+            assert_eq!(b.bots[target].hp, hp);
+            assert!((b.casts[1].end[2] - center[2]).abs() < 0.01);
+            assert_eq!(b.casts[0].wall_hp, 0.);
+        }
     }
 
     #[test]
@@ -263,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn weight_and_propulsion_produce_distinct_control_and_shield_matchups() {
+    fn weight_and_propulsion_produce_distinct_control_and_wall_matchups() {
         for (core, drive, expected) in [
             (0, 0, [1.0075, 1.69, 6.8, 160.]),
             (2, 0, [1.55, 2.6, 5.2, 200.]),
@@ -288,12 +418,6 @@ mod tests {
             for (observed, expected) in observed.into_iter().zip(expected) {
                 assert!((observed - expected).abs() < 0.01);
             }
-            b.fire(1, true);
-            assert_eq!(b.bots[1].shield, 64. * b.bots[1].d.shield_capacity_scale());
-            let hp = b.bots[1].hp;
-            // The same hit breaks a light bubble, while the heavy bubble stops it.
-            assert_eq!(b.hit(0, 1, 80., 42), core < 4);
-            assert_eq!(b.bots[1].hp == hp, core >= 4);
         }
     }
 

@@ -27,6 +27,7 @@ const OVERDRIVE_SHOOT_RATE: f32 = 4.;
 pub const BURST_DURATION: f32 = 8.;
 const PULSE_ROOT: f32 = 1.55;
 const BREACH_TIME: f32 = 3.6;
+const BREACH_DAMAGE: f32 = 1.50;
 pub const DT: f32 = 1. / 60.;
 pub const MAX_TICKS: u32 = 10800;
 /// Firepower changes with the launcher's height relative to the target at contact.
@@ -539,13 +540,37 @@ pub struct Shot {
     pub age: f32,
     pub bounce: u8,
     pub cluster_carrier: bool,
-    cluster_hits: u8,
+    target_hits: u8,
     pub kind: u8,
     pub alt: bool,
     pub home: bool,
     /// Movement control applied on a clean hit.
     pub slow: f32,
     pub slow_time: f32,
+}
+
+pub const CUTTER_HOLD_TIME: f32 = 0.35;
+pub const CUTTER_RETURN_TIME: f32 = 0.95;
+const CUTTER_RETURN_SPEED: f32 = 20.;
+const CUTTER_RETURN_SHARE: f32 = 0.65;
+const DISC_TURN_RATE: f32 = 2.4;
+
+impl Shot {
+    fn steer_disc(&mut self, target: &Bot, map: usize) {
+        // The disc steers along the floor; elevation remains ballistic.
+        if matches!(target.act, Action::Dash | Action::Takeoff | Action::Leap)
+            || target.y > arena::floor(map, target.x, target.z, target.y) + 0.25
+        {
+            return;
+        }
+        let heading = self.v[0].atan2(self.v[2]);
+        let desired = (target.x - self.p[0]).atan2(target.z - self.p[2]);
+        let error = (desired - heading).sin().atan2((desired - heading).cos());
+        let speed = self.v[0].hypot(self.v[2]);
+        let (x, z) = (heading + error.clamp(-DISC_TURN_RATE * DT, DISC_TURN_RATE * DT)).sin_cos();
+        self.v[0] = x * speed;
+        self.v[2] = z * speed;
+    }
 }
 // Last ten simulation samples, including the posed emitter at launch. The
 // renderer reads these; no collision or guidance code reads the painted path.
@@ -1110,24 +1135,38 @@ impl Battle {
             z = 0.;
         }
         let melee_range = if b.burst_kind() == BurstKind::Raging { 2.1 } else { 1.75 };
-        let setup = matches!(b.d.parts[4],2|3) && b.d.parts[3]==0 && b.cd[3]<=0.
+        let setup = matches!(b.d.parts[4],2|3) && b.d.parts[3]==0 && b.cd[3]<=0. && b.cd[1]<=0.
             && sight && d<12. && t.root<=0. && t.vx.hypot(t.vz)>1.5;
         let sprint_lane = !sight && !threat && b.act == Action::Idle
             && b.fuel > b.d.p(2).n("tank")*0.70
             && b.equipment.ai_waypoint.is_some_and(|(p, id, until)| id == target_idx
                 && self.tick < until && (p[0]-b.x).hypot(p[1]-b.z) > b.d.p(2).n("dash")*0.35 + 0.7);
+        let arm = b.d.p(3);
+        let paced = clock % 70 < 14;
+        let evading = matches!(t.act, Action::Step | Action::Dash | Action::Takeoff | Action::Leap);
+        let toward = norm(t.x - b.x, t.z - b.z);
+        let strafing = (t.vx * toward.1 - t.vz * toward.0).abs() > 1.8;
+        let recovering = matches!(t.act, Action::Land | Action::Sub | Action::SkillRecover);
+        let sub = sight && d < arm.n("range") && match b.d.parts[3] {
+            0 => !evading && t.root <= 0. && (setup || paced),
+            1 => b.rally <= 0. && (paced || self.bots.iter().any(|ally| {
+                ally.team == b.team && ally.act == Action::Skill && dist(ally, b) < 7.
+            })),
+            2 => !evading && t.slow <= 0. && (strafing || paced),
+            3 => t.breach <= 0. && (recovering || paced),
+            4 => d <= 6.8 && !threat,
+            5 => d < 10. && (recovering || paced),
+            6 => (3.4..=arm.n("hook_range")).contains(&d),
+            _ => false,
+        };
         Cmd {
             x,
             z,
             shoot: d < b.d.p(3).n("range") && (b.d.parts[3] != 5 || d > 4.7)
                 && (sight || self.cover.first_on_ray(self.map,b.pos(),t.pos()).is_some()),
-            sub: if b.d.parts[3] == 6 {
-                sight && (3.4..=b.d.p(3).n("hook_range")).contains(&d)
-            } else { setup || (b.d.parts[3]==4 && threat && b.shield<=0.) ||
-                (b.d.parts[3]==1 && b.rally<=0. && self.bots.iter().any(|a|a.team==b.team && a.act==Action::Skill && dist(a,b)<7.)) ||
-                (sight && d < 14. && clock % 70 < 14) },
+            sub,
             melee: answer_close || d < melee_range || (hook_follow && d < 2.02),
-            skill: !setup && match b.d.parts[4] {
+            skill: !(setup && sub) && match b.d.parts[4] {
                 0 => sight && (d < 4.2 || threat),
                 1 => sight && d < 12.,
                 2 => sight && d < 14.5,
@@ -1919,12 +1958,10 @@ impl Battle {
         };
         // Kinetic/energy weapons briefly stall actuators on a clean hit.
         // Spread guns and volley pods keep their identity as damage patterns.
-        let (slow_factor, slow_time) = match (k, alt) {
-            (2, true) => (0.38, 2.6),
-            (2, false) => (0.75, 0.70),
-            (3, false) => (0.70, 0.90),
-            (4, false) => (0.75, 0.80),
-            _ => (1., 0.),
+        let (slow_factor, slow_time) = if k == 2 && alt {
+            (0.38, 2.6)
+        } else {
+            (1., 0.)
         };
         for n in 0..count {
             if self.shots.len() >= 96 {
@@ -1953,33 +1990,30 @@ impl Battle {
                 lock_epoch: genid,
                 damage: dmg / count as f32,
                 launch_y: p[1],
-                ttl: if hook { (range - 0.38) / sp + DT } else {
+                ttl: if hook { (range - 0.38) / sp + DT } else if k == 4 && alt {
+                    2.5
+                } else {
                     range / sp + if k == 4 { 0.65 } else { 0.1 }
                 },
                 wait: delay,
                 age: 0.,
                 bounce: u8::from(k == 2 && alt),
                 cluster_carrier:k==5 && !alt,
-                cluster_hits:0,
+                target_hits: 0,
                 kind: if hook { HOOK_SHOT } else if k == 6 { HOOK_MAIN } else { k },
                 alt,
-                home: red && !(hook || k==1 && alt || k==5 && !alt),
+                home: red && !(hook || k == 1 && alt || k == 5),
                 slow: slow_factor,
                 slow_time,
             })
         }
-        if alt && matches!(k,1|4) {
+        if alt && k == 1 {
             let team=b.team;
-            let shield = 64. * b.d.shield_capacity_scale();
             for ally in &mut self.bots {
                 if !ally.alive() || ally.team!=team || ally.recovery.is_some() {continue;}
                 let q=ally.pos();
                 if (q[0]-p[0]).hypot(q[2]-p[2]).hypot(q[1]-p[1])>7. || !arena::clear(self.cover.layout(self.map),p,q) {continue;}
-                if k==1 {
-                    ally.rally=4.;
-                } else if ally.shield<shield {
-                    ally.shield=shield; ally.shield_t=4.; ally.shielding=Some(i);
-                }
+                ally.rally = 4.;
             }
         }
         self.cue = 1;
@@ -1989,6 +2023,7 @@ impl Battle {
         let mut ric = Vec::new();
         let mut expanded=Vec::new();
         let mut cluster_contacts=Vec::new();
+        let mut caught_cutters = [false; 4];
         let bots = &self.bots;
         let base_map = self.map;
         let cover = &mut self.cover;
@@ -2036,6 +2071,27 @@ impl Battle {
                 s.v[2] = yaw.cos() * HOOK_SPEED;
                 s.path = FlightPath::new(emitter(owner, 6));
             }
+            // Only the queued second wave has counted down a release delay.
+            if s.kind == 5 && s.alt && s.wait < 0. && s.age == 0. {
+                let owner = &bots[s.owner];
+                let target = &bots[s.target];
+                let p = owner.pos();
+                let q = target.pos();
+                if target.alive() && arena::clear(map, p, q) {
+                    let heading = s.v[0].atan2(s.v[2]);
+                    let desired = (q[0] - p[0]).atan2(q[2] - p[2]);
+                    let (sin, cos) = (desired - heading).sin_cos();
+                    let yaw = heading + sin.atan2(cos).clamp(-0.38, 0.38);
+                    let speed = s.v[0].hypot(s.v[2]);
+                    s.v = [
+                        yaw.sin() * speed,
+                        (q[1] - p[1]) / (q[0] - p[0]).hypot(q[2] - p[2]).max(0.5) * speed,
+                        yaw.cos() * speed,
+                    ];
+                    s.p = [p[0] + yaw.sin() * 0.38, p[1], p[2] + yaw.cos() * 0.38];
+                    s.path = FlightPath::new(emitter(owner, 5));
+                }
+            }
             if s.age == 0.
                 && s.kind != 6
                 && releases.len() < 24
@@ -2057,6 +2113,7 @@ impl Battle {
             if s.age == 0. {
                 s.launch_y = s.p[1];
             }
+            let was_returning = s.age >= CUTTER_RETURN_TIME;
             s.age += DT;
             s.ttl -= DT;
             if s.ttl <= 0. {
@@ -2073,26 +2130,41 @@ impl Battle {
                 return false;
             }
             let t = &bots[s.target];
+            let cutter = s.kind == 4 && s.alt;
+            let owner = &bots[s.owner];
+            if cutter && !owner.alive() {
+                return false;
+            }
             if t.aim_gen != s.lock_epoch {
                 s.home = false
             }
             if s.kind == 2 {
                 s.v[1] -= 5. * DT
             }
-            if s.kind == 4 && s.age > 0.35 {
-                if s.alt && s.age < 0.95 {
-                    s.v = [0., 0., 0.]
-                } else {
-                    let o = bots[s.owner].pos();
-                    let d = (o[0] - s.p[0]).hypot(o[2] - s.p[2]).max(0.1);
-                    s.v = [
-                        (o[0] - s.p[0]) * 14. / d,
-                        (o[1] - s.p[1]) * 14. / d,
-                        (o[2] - s.p[2]) * 14. / d,
-                    ]
+            let mut catch = None;
+            if cutter && s.age >= CUTTER_RETURN_TIME {
+                if !was_returning {
+                    s.target_hits = 0;
                 }
+                let o = owner.pos();
+                let delta: [f32; 3] = std::array::from_fn(|j| o[j] - s.p[j]);
+                let distance = delta[0].hypot(delta[1]).hypot(delta[2]);
+                if distance <= CUTTER_RETURN_SPEED * DT {
+                    catch = Some(o);
+                }
+                s.v = delta.map(|d| d * CUTTER_RETURN_SPEED / distance.max(0.001));
+            } else if cutter && s.age > CUTTER_HOLD_TIME {
+                s.v = [0.; 3];
+            } else if s.kind == 4 && s.age > CUTTER_HOLD_TIME {
+                let o = owner.pos();
+                let d = (o[0] - s.p[0]).hypot(o[2] - s.p[2]).max(0.1);
+                s.v = std::array::from_fn(|j| (o[j] - s.p[j]) * 14. / d);
             } else if s.home && t.alive() && s.kind == 6 {
                 techniques::steer_falcon(s, t);
+            } else if s.kind == 2 && s.alt {
+                if s.home && t.alive() && arena::clear(map, s.p, t.pos()) {
+                    s.steer_disc(t, map);
+                }
             } else if s.home && t.alive() && s.age < 0.30 && s.kind != 3 {
                 let v = t.pos();
                 let f = norm(v[0] - s.p[0], v[2] - s.p[2]);
@@ -2101,9 +2173,14 @@ impl Battle {
                 s.v[2] += (f.1 * speed - s.v[2]) * 0.12
             }
             let old = s.p;
-            for j in 0..3 {
-                s.p[j] += s.v[j] * DT
-            }
+            s.p = catch.unwrap_or_else(|| std::array::from_fn(|j| old[j] + s.v[j] * DT));
+            let damage = s.damage * if !cutter {
+                1.
+            } else if s.age >= CUTTER_RETURN_TIME {
+                CUTTER_RETURN_SHARE
+            } else {
+                1. - CUTTER_RETURN_SHARE
+            };
             let barrier = tactics::first_wall(casts, tick, old, s.p)
                 .filter(|&(_, _, point)| arena::clear(map, old, point));
             if let Some((_, _, point)) = barrier {
@@ -2121,7 +2198,7 @@ impl Battle {
                 }
                 ric.push((lo, s.v));
                 if let Some(id)=cover.at(base_map,hi,0.025) {
-                    cover.strike(id, s.damage * height_firepower(s.launch_y - lo[1]), tick);
+                    cover.strike(id, damage * height_firepower(s.launch_y - lo[1]), tick);
                     finish(s,lo);
                     return false;
                 }
@@ -2161,7 +2238,11 @@ impl Battle {
                     }
                 }
                 let cluster=s.kind==5 && !s.alt;
-                if cluster && (s.cluster_hits & (1<<j)!=0 || cluster_contacts.contains(&(s.action_id,j))) {continue;}
+                if ((cluster || cutter) && s.target_hits & (1 << j) != 0)
+                    || cluster && cluster_contacts.contains(&(s.action_id, j))
+                {
+                    continue;
+                }
                 let p = b.pos();
                 let dx = s.p[0] - old[0];
                 let dz = s.p[2] - old[2];
@@ -2173,9 +2254,13 @@ impl Battle {
                     && (p[1] - (old[1] + u * (s.p[1] - old[1]))).abs() < 0.5
                 {
                     let point = techniques::forward(old, s.p, u);
-                    finish(s, point);
-                    let damage = s.damage * height_firepower(s.launch_y - p[1]);
+                    let damage = damage * height_firepower(s.launch_y - p[1]);
                     hits.push((s.owner, j, damage, s.action_id, point, s.v, s.slow, s.slow_time,s.kind,s.alt));
+                    if cutter {
+                        s.target_hits |= 1 << j;
+                        continue;
+                    }
+                    finish(s, point);
                     if cluster {cluster_contacts.push((s.action_id,j));}
                     return false;
                 }
@@ -2183,7 +2268,7 @@ impl Battle {
             if let Some((index, _, point)) = barrier {
                 let wall = &mut casts[index];
                 ric.push((point, s.v));
-                wall.damage_wall(s.damage * height_firepower(s.launch_y - point[1]));
+                wall.damage_wall(damage * height_firepower(s.launch_y - point[1]));
                 if s.bounce > 0 {
                     s.bounce = 0;
                     s.home = false;
@@ -2198,12 +2283,22 @@ impl Battle {
                 finish(s, point);
                 return false;
             }
+            if let Some(point) = catch {
+                caught_cutters[s.owner] = true;
+                finish(s, point);
+                return false;
+            }
             s.path.push(s.p);
             true
         });
         self.shots.extend(expanded.into_iter().take(96-self.shots.len()));
         for (id,j) in cluster_contacts {
-            for s in self.shots.iter_mut().filter(|s|s.action_id==id && s.kind==5 && !s.alt) {s.cluster_hits |= 1<<j;}
+            for s in self.shots.iter_mut().filter(|s|s.action_id==id && s.kind==5 && !s.alt) {s.target_hits |= 1<<j;}
+        }
+        for (bot, caught) in self.bots.iter_mut().zip(caught_cutters) {
+            if caught {
+                bot.cd[1] = 0.;
+            }
         }
         for (i, j, d, id, p, v, slow, slow_time,kind,alt) in hits {
             if self.resolve_hit(i, j, d, id, p, v, false, None, kind != 6) {
@@ -2351,7 +2446,7 @@ impl Battle {
             return false;
         }
         if !guarded && can_exploit {
-            d *= 1.40;
+            d *= BREACH_DAMAGE;
             b.breach=0.;
         }
         let dmg = (d
@@ -2635,34 +2730,26 @@ mod contact_tests {
         assert_eq!(b.bots[1].hp, hp);
     }
     #[test]
-    fn secondary_support_applies_to_self_and_visible_wingman_only() {
-        for arm in [1,4] {
-            let mut b=duel();
-            b.bots[0].d.parts[3]=arm;
-            b.fire(0,true);
-            for i in 0..4 {
-                let bot=&b.bots[i];
-                assert_eq!(bot.rally>0.,arm==1 && i<2);
-                assert_eq!(bot.shield>0.,arm==4 && i<2);
-            }
-            let hp=b.bots[2].hp;
-            if arm==1 {
-                b.hit(1,2,100.,100);
-                assert_eq!(hp-b.bots[2].hp,123);
-            } else {
-                let hp=b.bots[1].hp;
-                assert!(!b.hit(2,1,40.,100));
-                assert_eq!((b.bots[1].hp,b.bots[1].shield),(hp,64. * b.bots[0].d.shield_capacity_scale() - 40.));
-                b.bots[1].shield=150.; b.bots[1].shield_t=4.;
-                b.fire(0,true);
-                assert_eq!((b.bots[1].shield,b.bots[1].shield_t),(150.,4.));
-            }
-            for (map,x,z1,z2) in [(0,0.,-4.,4.),(1,-4.,-2.,2.)] {
-                let mut b=duel();b.map=map;
-                b.bots[0].x=x;b.bots[0].z=z1;b.bots[1].x=x;b.bots[1].z=z2;
-                b.bots[0].d.parts[3]=arm;b.fire(0,true);
-                assert_eq!((b.bots[1].shield,b.bots[1].rally),(0.,0.));
-            }
+    fn rally_applies_to_self_and_visible_wingman_only() {
+        let mut b = duel();
+        b.bots[0].d.parts[3] = 1;
+        b.fire(0, true);
+        for (i, bot) in b.bots.iter().enumerate() {
+            assert_eq!(bot.rally > 0., i < 2);
+        }
+        let hp = b.bots[2].hp;
+        b.hit(1, 2, 100., 100);
+        assert_eq!(hp - b.bots[2].hp, 123);
+        for (map, x, z1, z2) in [(0, 0., -4., 4.), (1, -4., -2., 2.)] {
+            let mut b = duel();
+            b.map = map;
+            b.bots[0].x = x;
+            b.bots[0].z = z1;
+            b.bots[1].x = x;
+            b.bots[1].z = z2;
+            b.bots[0].d.parts[3] = 1;
+            b.fire(0, true);
+            assert_eq!(b.bots[1].rally, 0.);
         }
     }
     #[test]
@@ -2680,7 +2767,7 @@ mod contact_tests {
             damage[exploit as usize]=hp-b.bots[2].hp;
             assert_eq!(b.bots[2].breach,0.);
         }
-        assert!(damage[1] as f32 >= damage[0] as f32*1.38);
+        assert!(damage[1] as f32 >= damage[0] as f32 * 1.48);
     }
     #[test]
     fn guard_has_a_facing_and_downed_targets_ignore_damage() {

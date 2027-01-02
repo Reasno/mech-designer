@@ -543,10 +543,10 @@ impl App {
                     .iter()
                     .find(|s| s.kind == 4 && s.owner == focus && s.alt)
                     .map(|s| {
-                        if s.v == [0.; 3] {
-                            "hold"
-                        } else if s.age > 0.95 {
+                        if s.age >= mech_designer::sim::CUTTER_RETURN_TIME {
                             "return"
+                        } else if s.age > mech_designer::sim::CUTTER_HOLD_TIME {
+                            "hold"
                         } else {
                             "flight"
                         }
@@ -561,6 +561,8 @@ impl App {
                 state["rally"] = me.rally.into();
                 state["shield"] = me.shield.into();
                 state["targetBreach"] = target.breach.into();
+                state["targetRoot"] = target.root.into();
+                state["targetSlow"] = target.slow.into();
                 state["guarding"] = me.guard.into();
                 state["shieldCounter"] = me.shield_counter_ready().into();
                 state["slow"] = me.slow.into();

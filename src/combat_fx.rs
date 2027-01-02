@@ -394,6 +394,11 @@ impl Brush {
                     }
                     self.ribbon(point(WALL_HALF_WIDTH, 0.), point(WALL_HALF_WIDTH, WALL_HEIGHT),
                         0.031, 0.041, border, opacity);
+                    for side in [-1.2, 0., 1.2] {
+                        let tip = add(point(side, 0.06), [0.62 * yaw.sin(), 0., 0.62 * yaw.cos()]);
+                        self.tri(point(side + 0.18, 0.06), point(side - 0.18, 0.06), tip,
+                            border, 0.72 * opacity);
+                    }
                 } else if !c.complete() {
                     self.ribbon(point(-WALL_HALF_WIDTH, 0.), point(WALL_HALF_WIDTH, 0.),
                         0.033, 0.047, col, o);

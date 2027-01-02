@@ -325,7 +325,7 @@ impl Ui {
                 ("耐久", p.n("hp").to_string()),
                 ("装甲", format!("{}%", p.n("armor"))),
                 ("转向", format!("{}°/秒", p.n("turn"))),
-                ("护盾容量", format!("{:.0}%", d.shield_capacity_scale() * 100.)),
+                ("护幕耐久", format!("{:.0}%", d.shield_capacity_scale() * 100.)),
             ],
             1 => vec![
                 ("地速", format!("{:.1}", p.n("speed"))),
@@ -402,15 +402,13 @@ impl Ui {
                 );
                 self.txt(484, y + 22, &format!("冷却 {:.2}s", p.n(cd)), 0, SILVER);
             }
-            let shield = format!("附近友机盾 {:.0}", 64. * d.shield_capacity_scale());
-            let two_waves = format!("两波共 {:.0}", p.n("sub_damage"));
             let hint = [
                 "按机体重量定身",
                 "附近友机 +25%",
-                "敌速降至 38%",
-                "下次命中 +40%",
-                &shield,
-                &two_waves,
+                "弧线追横移；命中减速",
+                "下次命中 +50%",
+                "回程重击；接回重置",
+                "第二波调整瞄准",
                 "轻型敌机拉得更远",
             ][g.candidate];
             self.text_in_width(484, 294, hint, 0, SILVER, Some(127));

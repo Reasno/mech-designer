@@ -1,6 +1,6 @@
 id = "com.reasno.mech-designer"
 name = "Mech Designer"
-version = "0.5.1"
+version = "0.5.2"
 kind = "app"
 category = "game"
 subcategories = ["action","simulation"]

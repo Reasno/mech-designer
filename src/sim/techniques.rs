@@ -474,7 +474,7 @@ impl Battle {
             age: 0.,
             bounce: 0,
             cluster_carrier: false,
-            cluster_hits: 0,
+            target_hits: 0,
             kind: 6,
             alt: true,
             home,
@@ -830,9 +830,8 @@ mod tests {
         let mut b=placed(4,false);b.drill=true;
         b.bots[0].d.parts[0] = 2;
         b.bots[0].d.parts[2] = 0;
-        b.bots[0].d.parts[3] = 4;
-        b.fire(0, true);
-        assert_eq!(b.bots[0].shield,64.);
+        b.bots[0].shield = 64.;
+        b.bots[0].shield_t = 4.;
         let hp=b.bots[0].hp;
         assert!(!b.hit(1,0,24.,42));
         assert_eq!(b.bots[0].hp,hp);
