@@ -7,6 +7,7 @@ use mech_designer::{
 };
 use raylib_sys as r;
 mod finish;
+mod supply;
 fn cam(p: r::Vector3, t: r::Vector3, f: f32) -> r::Camera3D {
     r::Camera3D {
         position: p,
@@ -160,6 +161,15 @@ fn battle_pose(u: &mech_designer::sim::Bot, i: usize, casts: &[mech_designer::si
             let fraction = (u.hold / u.skill_recovery()).clamp(0., 1.);
             pose = crate::pose::recoil(u.d.parts[1] as usize,
                 [0.10, -0.024, 0.12, 0.12, 0.].map(|v| v * fraction));
+        }
+    }
+    if let Some(pickup) = u.supply_pickup.filter(|_| matches!(u.act, Action::Idle | Action::Land)) {
+        let age = pickup.age(tick, alpha);
+        if age < 0.48 {
+            let pulse = (age / 0.48 * std::f32::consts::PI).sin();
+            pose.pitch -= 0.10 * pulse;
+            pose.shoulders.iter_mut().for_each(|angle| *angle -= 0.34 * pulse);
+            pose.elbows.iter_mut().for_each(|angle| *angle += 0.54 * pulse);
         }
     }
     if let Some(hit) = u.reaction {
@@ -494,11 +504,15 @@ pub fn draw(
         }
         crate::combat_fx::draw(b, cam, alpha, m.ink_fx, m.glow);
     }
-    unsafe {
-        r::EndShaderMode();
-        r::EndMode3D()
+    unsafe { r::EndShaderMode(); }
+    if let Some((_, frame, fraction)) = replay {
+        supply::draw(&frame.supplies, &frame.bots, frame.tick, fraction, cam, m.supply);
+    } else if g.finish.is_none() {
+        supply::draw(&b.supplies, &b.bots, b.tick, alpha, cam, m.supply);
     }
+    unsafe { r::EndMode3D(); }
     if g.page == Page::Finish { return; }
+    supply::markers(b, cam, alpha);
     if target.alive() {
         let w = unsafe { r::GetScreenWidth() };
         let h = unsafe { r::GetScreenHeight() };

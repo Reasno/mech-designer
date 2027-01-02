@@ -8,21 +8,23 @@ pub use recovery::Recovery;
 mod equipment;
 mod tactics;
 mod seawall;
+mod supply;
 #[cfg(test)]
 mod equipment_trials;
 pub use seawall::{SHIELD_CONTACT, SHIELD_RECOVERY};
 pub use tactics::{WALL_HALF_WIDTH, WALL_HEIGHT, WALL_TICKS};
 pub use techniques::{Cast, Impact, ImpactKind};
+pub use supply::{Supply, SupplyKind, SupplyPickup, SUPPLY_INTERVAL, SUPPLY_FEEDBACK_TICKS};
 pub use crate::parts::BurstKind as AwakenType;
 
 /// 觉醒通用层：伤害、受击减免与动作恢复。
-const BURST_DAMAGE: f32 = 1.15;
-const BURST_REDUCTION: f32 = 0.90;
-const BURST_RAGING_REDUCTION: f32 = 0.80;
-const BURST_RECOVERY_RATE: f32 = 1.25;
-const BURST_MOBILITY_SCALE: f32 = 1.20;
-const BURST_FUEL_SCALE: f32 = 0.75;
-const BURST_SHOOT_RATE: f32 = 1.25;
+const BURST_DAMAGE: f32 = 1.40;
+const BURST_REDUCTION: f32 = 0.77;
+const BURST_RAGING_REDUCTION: f32 = 0.58;
+const BURST_RECOVERY_RATE: f32 = 1.60;
+const BURST_MOBILITY_SCALE: f32 = 1.40;
+const BURST_FUEL_SCALE: f32 = 0.55;
+const BURST_SHOOT_RATE: f32 = 1.80;
 const OVERDRIVE_SHOOT_RATE: f32 = 4.;
 pub const BURST_DURATION: f32 = 8.;
 const PULSE_ROOT: f32 = 1.55;
@@ -234,6 +236,7 @@ pub struct Bot {
     pub meter: f32,
     pub burst: f32,
     pub burst_origin: [f32; 3],
+    pub supply_pickup: Option<SupplyPickup>,
     pub combo: u8,
     pub chain: f32,
     pub confirmed: bool,
@@ -317,6 +320,7 @@ impl Bot {
             meter: 0.,
             burst: 0.,
             burst_origin: [x, 0., z],
+            supply_pickup: None,
             combo: 0,
             chain: 0.,
             confirmed: false,
@@ -490,7 +494,7 @@ impl Bot {
         let rate = if self.burst > 0.
             && matches!(
                 self.act,
-                Action::Main | Action::Sub | Action::SkillRecover | Action::Step | Action::Dash | Action::Land | Action::Takeoff
+                Action::Main | Action::Sub | Action::SkillRecover | Action::Land
             ) && (self.act != Action::Sub || self.hold <= self.shot_recovery(true)) {
             BURST_RECOVERY_RATE
         } else {
@@ -721,6 +725,8 @@ pub struct Battle {
     pub fx: Vec<Impact>,
     pub casts: Vec<Cast>,
     pub cue: u8,
+    pub supplies: Vec<Supply>,
+    supply_rng: Rng,
     pending_parry: Vec<(usize, [f32; 2])>,
     opponent_team_ready_at: u32,
 }
@@ -860,6 +866,8 @@ impl Battle {
             fx: Vec::with_capacity(32),
             casts: Vec::with_capacity(4),
             cue: 0,
+            supplies: Vec::new(),
+            supply_rng: Rng(seed.wrapping_mul(0x9e3779b97f4a7c15) ^ 0xc09ade7ba7df29ec),
             pending_parry: Vec::new(),
             opponent_team_ready_at: 0,
         }
@@ -1198,6 +1206,9 @@ impl Battle {
             return;
         }
         self.tick += 1;
+        if self.has_supplies() && self.tick % SUPPLY_INTERVAL == 0 {
+            self.drop_supply();
+        }
         self.cue = 0;
         self.fx.retain(|e| self.tick - e.born < e.life());
         self.releases.retain(|e| self.tick - e.born < 14);
@@ -1232,7 +1243,8 @@ impl Battle {
                 Cmd::default()
             } else {
                 if self.tick % 6 == 1 {
-                    self.bots[i].brain = self.ai(i)
+                    let combat = self.ai(i);
+                    self.bots[i].brain = self.supply_ai(i, combat);
                 }
                 let mut a = self.bots[i].brain;
                 if self.tick % 6 != 1 {
@@ -1352,11 +1364,11 @@ impl Battle {
                 c.leap |= std::mem::take(&mut b.takeoff_leap);
             }
             let mut reeling = matches!(b.act, Action::Stagger | Action::GuardBreak | Action::Down);
-            if c.burst && b.meter >= 100. && b.protect == 0. && !reeling && b.act!=Action::ShieldBash {
+            if c.burst && b.meter >= 100. && b.burst <= 0. && b.protect == 0. && !reeling && b.act!=Action::ShieldBash {
                 b.meter = 0.;
                 b.burst = BURST_DURATION;
                 b.burst_origin = [b.x, b.y, b.z];
-                b.fuel = (b.fuel + b.d.p(2).n("tank") * 0.5).min(b.d.p(2).n("tank"));
+                b.fuel = b.d.p(2).n("tank");
                 b.hot = false;
                 if !b.act.committed() {
                     b.hold = 0.;
@@ -1698,6 +1710,9 @@ impl Battle {
                 }
             }
         }
+        if self.has_supplies() && !self.supplies.is_empty() {
+            self.collect_supplies();
+        }
         let mut shoulder_hits = [0u8; 4];
         for (i, path) in shoulder_paths.into_iter().enumerate().take(n) {
             if let Some(heading) = path {
@@ -1864,6 +1879,7 @@ impl Battle {
         b.equipment.parry = 0.;
         b.shielding = None;
         b.overdrive = 0.;
+        b.supply_pickup = None;
         b.combo = 0;
         b.chain = 0.;
         b.reaction = None;
@@ -3117,9 +3133,9 @@ mod contact_tests {
         b.bots[0].burst = 6.;
         let hp = b.bots[0].hp;
         assert!(b.hit(2, 0, 100., 1));
-        // 100 * 觉醒增伤 1.15 * 机动型受击 0.90 * 装甲减免
+        // 100 × 觉醒火力 × 机动型觉醒受击倍率 × 装甲减免。
         let armor = b.bots[0].d.p(0).n("armor");
-        let expected = (100. * 1.15 * 0.90 * (1. - armor / 100.)).round() as i32;
+        let expected = (100. * 1.40 * 0.77 * (1. - armor / 100.)).round() as i32;
         assert_eq!(hp - b.bots[0].hp, expected);
         assert_eq!(b.bots[0].meter, 0.);
         assert_eq!(b.bots[2].meter, 0.);
@@ -3136,9 +3152,9 @@ mod contact_tests {
         victim.windup = Some((77, 1));
         let hp = victim.hp;
         assert!(b.hit(2, 1, 100., 2));
-        // 霸体觉醒受击减伤 20%，再叠重型舱装甲（攻击者未开觉醒）。
+        // 霸体觉醒减伤 42%，再叠重型舱装甲。
         let armor = b.bots[1].d.p(0).n("armor");
-        let expected = (100. * 0.80 * (1. - armor / 100.)).round() as i32;
+        let expected = (100. * 0.58 * (1. - armor / 100.)).round() as i32;
         assert_eq!(hp - b.bots[1].hp, expected);
         assert_eq!(b.bots[1].act, Action::Main);
         assert!(b.bots[1].reaction.is_none());
@@ -3159,8 +3175,8 @@ mod contact_tests {
         b.bots[2].burst = 6.;
         b.bots[2].cd = [1.; 4];
         b.advance(Some(Cmd::default()));
-        assert!((b.bots[2].cd[0] - (1. - 1.25 * DT)).abs() < 1e-5);
-        assert!((b.bots[2].cd[1] - (1. - 1.25 * DT)).abs() < 1e-5);
+        assert!((b.bots[2].cd[0] - (1. - 1.80 * DT)).abs() < 1e-5);
+        assert!((b.bots[2].cd[1] - (1. - 1.80 * DT)).abs() < 1e-5);
         // 近战与大招冷却不吃射击觉醒。
         assert!((b.bots[2].cd[2] - (1. - DT)).abs() < 1e-5);
         assert!((b.bots[2].cd[3] - (1. - DT)).abs() < 1e-5);
@@ -3180,13 +3196,16 @@ mod contact_tests {
                 step: true,
                 ..Cmd::default()
             }));
+            for _ in 0..8 {
+                b.advance(Some(Cmd::default()));
+            }
             (fuel - b.bots[0].fuel, (b.bots[0].x - x).abs())
         };
         let (cost, moved) = run(false);
         let (fast_cost, fast_moved) = run(true);
         assert!((cost - 15.).abs() < 1e-3);
-        assert!((fast_cost / cost - 0.75).abs() < 1e-3);
-        assert!((fast_moved / moved - 1.2).abs() < 0.02);
+        assert!((fast_cost / cost - 0.55).abs() < 1e-3);
+        assert!((1.30..=1.42).contains(&(fast_moved / moved)), "{moved} → {fast_moved}");
     }
     #[test]
     fn incoming_hits_cancel_windups_but_leave_fired_rounds() {

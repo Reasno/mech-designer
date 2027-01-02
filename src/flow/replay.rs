@@ -1,4 +1,4 @@
-use crate::sim::{Battle, Bot, Cast, Impact, Release, Shot, Trace};
+use crate::sim::{Battle, Bot, Cast, Impact, Release, Shot, Supply, Trace};
 use std::collections::VecDeque;
 
 const HISTORY: usize = 29;
@@ -20,6 +20,7 @@ pub struct ReplayFrame {
     pub traces: Vec<Trace>,
     pub fx: Vec<Impact>,
     pub casts: Vec<Cast>,
+    pub supplies: Vec<Supply>,
 }
 
 impl ReplayFrame {
@@ -83,6 +84,7 @@ impl Replay {
         frame.traces.clone_from(&b.traces);
         frame.fx.clone_from(&b.fx);
         frame.casts.clone_from(&b.casts);
+        frame.supplies.clone_from(&b.supplies);
         self.frames.push_back(frame);
     }
 

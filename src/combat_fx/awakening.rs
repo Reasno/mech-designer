@@ -45,7 +45,7 @@ pub(crate) fn armor(bot: &Bot, alpha: f32) -> [f32; 4] {
         let channel = ((s.color >> bit) & 255) as f32 / 255.;
         channel + (1. - channel) * flare * 0.68
     });
-    let hum = 0.43 + 0.045 * (s.age * TAU * 1.25).sin();
+    let hum = 0.56 + 0.065 * (s.age * TAU * 1.25).sin();
     [rgb[0], rgb[1], rgb[2], (hum + (1. - hum) * flare) * s.fade]
 }
 

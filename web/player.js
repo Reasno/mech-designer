@@ -7,6 +7,7 @@ var Module = {
         ...(query.has("baseline") ? ["--baseline"] : []),
         ...(query.has("reward") ? ["--playtest-s"] : []),
         ...(query.has("spectate") ? ["--playtest-spectate"] : []),
+        ...(/^[01]$/.test(query.get("supply") ?? "") ? ["--playtest-supply=" + query.get("supply")] : []),
         ...["bench", "burst", "finish"].flatMap(key => {
             const n = query.get(key);
             if (!(key === "burst" ? /^[0-2]$/ : /^[0-3]$/).test(n ?? "")) return [];

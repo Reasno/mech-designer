@@ -1,9 +1,39 @@
 use super::*;
-use mech_designer::sim::Action;
+use mech_designer::sim::{Action, Battle, SUPPLY_FEEDBACK_TICKS, SUPPLY_INTERVAL, SupplyKind};
 const JADE: u32 = 0x8de3cd;
 const PEACH: u32 = 0xffaa88;
 const COPPER: u32 = 0xe4b47d;
 impl Ui {
+    fn supply_hud(&self, b: &Battle, focus: usize) {
+        if !b.has_supplies() { return; }
+        let me = &b.bots[focus];
+        let pickup = b.bots.iter().enumerate().filter_map(|(i, bot)| {
+            bot.supply_pickup.filter(|p| b.tick - p.born < SUPPLY_FEEDBACK_TICKS).map(|p| (i, p))
+        }).max_by_key(|(i, p)| (p.born, *i == focus));
+        let (label, hue) = if let Some((i, event)) = pickup {
+            let who = if i == focus { "" } else if b.bots[i].team == me.team { "友机 " } else { "敌机 " };
+            let label = match event.kind {
+                SupplyKind::Awakening => format!("{who}觉醒进度 +{}%", event.amount),
+                SupplyKind::Repair => format!("{who}耐久修复 +{}", event.amount),
+            };
+            (label, event.kind.color())
+        } else if !b.supplies.is_empty() {
+            let falling = b.supplies.iter().filter(|s| !s.landed(b.tick)).count();
+            if falling > 0 {
+                (format!("空投下降中  {falling} 箱"), 0xf1c46b)
+            } else {
+                (format!("补给可拾取  {} 箱", b.supplies.len()), JADE)
+            }
+        } else {
+            let next = ((SUPPLY_INTERVAL - b.tick % SUPPLY_INTERVAL) + 59) / 60;
+            if next > 8 { return; }
+            (format!("下次空投  {next:02}s"), PAPER)
+        };
+        self.rect(214, 436, 212, 24, DEEP);
+        self.rect(214, 436, 3, 24, hue);
+        self.centered(320, 437, &label, 0, hue);
+    }
+
     pub(super) fn blit(&self, t: r::Texture2D, src: [f32; 4], dst: [f32; 4], tint: u32) {
         unsafe {
             r::DrawTexturePro(
@@ -159,6 +189,7 @@ impl Ui {
             }
         }
         let target = &b.bots[me.target];
+        self.supply_hud(b, focus);
         let height_effect = ((mech_designer::sim::height_firepower(me.y - target.y) - 1.) * 100.).round() as i32;
         if let Some(label) = target.recovery_label() {
             self.rect(475, 91, 144, 22, DEEP);

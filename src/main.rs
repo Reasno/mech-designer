@@ -391,6 +391,12 @@ impl App {
                                 });
                         }
                     }
+                    for bot in &b.bots {
+                        if let Some(pickup) = bot.supply_pickup.filter(|p| p.born > prior_tick) {
+                            use mech_designer::sim::SupplyKind;
+                            play_at(20, bot.pos(), 0.76, if pickup.kind == SupplyKind::Awakening { 1.48 } else { 1.18 });
+                        }
+                    }
                 }
             }
             let idx = if !matches!(self.g.page, Page::Fight | Page::Finish) && self.g.event > 0 {
@@ -572,6 +578,12 @@ impl App {
                 state["burst"] = (me.burst > 0.).into();
                 state["burstTime"] = me.burst.into();
                 state["meter"] = me.meter.into();
+                state["supplies"] = serde_json::json!(b.supplies.iter().map(|s| {
+                    (s.born, s.position(b.tick, 0.), s.landed(b.tick), format!("{:?}", s.kind))
+                }).collect::<Vec<_>>());
+                state["supplyPickups"] = serde_json::json!(b.bots.iter().map(|u| {
+                    u.supply_pickup.map(|p| (p.born, p.amount, format!("{:?}", p.kind)))
+                }).collect::<Vec<_>>());
                 if me.act == mech_designer::sim::Action::Melee {
                     state["meleeStep"] = (me.melee_step + 1).into();
                 }
@@ -764,6 +776,36 @@ fn main() {
         g.input(Key { y: true, ..Key::default() });
         g.dirty = false;
         g.battle.as_mut().unwrap().bots[0].meter = 100.;
+    }
+    if args.iter().any(|s| s == "--playtest")
+        && let Some(variant) = args.iter()
+            .find_map(|s| s.strip_prefix("--playtest-supply=")?.parse::<usize>().ok())
+            .filter(|&i| i < 2)
+    {
+        use mech_designer::sim::{SUPPLY_INTERVAL, SupplyKind};
+        g.mode = MatchMode::Duel;
+        g.map = 0;
+        g.lineup[0] = playtest_design(1);
+        g.start();
+        let b = g.battle.as_mut().unwrap();
+        b.tick = SUPPLY_INTERVAL - 1;
+        b.advance(Some(Cmd::default()));
+        b.supplies[0].at = [0., 0.];
+        b.supplies[0].kind = [SupplyKind::Awakening, SupplyKind::Repair][variant];
+        for (bot, z) in b.bots.iter_mut().zip([-4.5, 5.]) {
+            bot.x = 0.;
+            bot.y = 0.;
+            bot.z = z;
+            bot.old = [0., 0., z];
+            bot.meter = if variant == 0 { 100. } else { 0. };
+            bot.protect = 6.;
+        }
+        if variant == 0 {
+            b.bots[0].meter = 25.;
+            b.bots[1].root = 8.;
+        }
+        if variant == 1 { b.bots[1].hp /= 2; }
+        g.dirty = false;
     }
     let initial_turn = g.turn;
     let workbench_saved = g.garage.bench.clone();

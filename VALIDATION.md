@@ -1,26 +1,34 @@
 # 《机甲设计师》验证记录
 
+## 觉醒与空投补给
+
+固定回放校验三类觉醒的伤害、减伤、推进耗油、侧步距离与主副射冷却。三类觉醒在 640×480 浏览器成品中均持续 480 个模拟步。两种补给均可从不同落点生成；单挑、双打及四机乱斗在第 3000、6000、9000 步各投放一箱，教学和预览无投放。
+
+浏览器回放中，玩家接触落地金箱后觉醒进度从 25% 到 75%；AI 在第 3184 步从空中截取修复箱。规则测试覆盖 AI 在地面接取、同帧争抢时先接触者得箱、奖励上限以及觉醒中储存下一次进度。实拍见 `previews/supply-review.jpg`，复现脚本为 `web/supply-test.mjs`。
+
+掌机、浏览器安装包及共享资源位于 `dist/awakening-supply/Mech-Designer-Parts.zip`，已核对文件清单、二进制格式和校验和。R36S 实机手感与帧率待验证。
+
 ## 武装与大招平衡
 
 七件武装、六种大招分别在同槽内两两对战。双方使用相同的轻、中或重型装配，每局只替换受测部件，跑遍三张地图并交换出生侧。双打双方各配一台相同的僚机。胜率为胜场除以全部出战场次，包含平局。
 
-种子 43–66 覆盖单挑和双打各 5,184 场 AI 对局。七件武装的单挑胜率为 **46.18%–54.75%**，双打为 **47.11%–54.63%**。逐对手赛果见 `validation/weapon-technique-balance.json`。
+种子 43–66 覆盖单挑和双打各 5,184 场 AI 对局。七件武装的单挑胜率为 **44.79%–54.98%**，双打为 **46.18%–52.08%**。逐对手赛果见 `validation/weapon-technique-balance.json`。
 
 | 部件 | COST | 单挑 | 双打 |
 |---|---:|---:|---:|
-| 脉冲光枪 | 185 | 46.18% | 54.63% |
-| 双联速炮 | 240 | 48.50% | 47.92% |
-| 跳弹旋盘 | 475 | 51.04% | 49.54% |
-| 裂甲束炮 | 455 | 54.75% | 47.11% |
-| 回旋割刃 | 470 | 53.59% | 48.84% |
-| 多联散炮 | 655 | 47.22% | 49.65% |
-| 牵潮钩索 | 285 | 47.69% | 52.08% |
-| 海墙截击 | 525 | 52.36% | 47.78% |
-| 猎隼分袭 | 690 | 51.67% | 53.06% |
-| 断层贯射 | 590 | 43.75% | 50.00% |
-| 深锚震击 | 490 | 50.00% | 52.92% |
-| 堡垒护幕 | 530 | 53.75% | 47.36% |
-| 堆芯超频 | 575 | 47.22% | 48.06% |
+| 脉冲光枪 | 185 | 48.61% | 50.69% |
+| 双联速炮 | 240 | 49.65% | 51.74% |
+| 跳弹旋盘 | 475 | 54.98% | 51.04% |
+| 裂甲束炮 | 455 | 52.31% | 46.88% |
+| 回旋割刃 | 470 | 52.08% | 46.18% |
+| 多联散炮 | 655 | 44.79% | 52.08% |
+| 牵潮钩索 | 285 | 46.64% | 51.04% |
+| 海墙截击 | 525 | 53.47% | 46.67% |
+| 猎隼分袭 | 690 | 49.03% | 53.61% |
+| 断层贯射 | 590 | 45.42% | 47.92% |
+| 深锚震击 | 490 | 48.61% | 56.81% |
+| 堡垒护幕 | 530 | 52.64% | 46.53% |
+| 堆芯超频 | 575 | 50.28% | 47.92% |
 
 ```sh
 MIXED_FRAMES=1 SEED_START=43 SEEDS=24 cargo run --release --locked --no-default-features --example balance_check
@@ -28,7 +36,7 @@ MIXED_FRAMES=1 SEED_START=43 SEEDS=24 cargo run --release --locked --no-default-
 
 ## 战术、重量与高低位火力
 
-148 项 Rust 逻辑与集成测试通过。1,116 场固定阵容回放覆盖三张地图、单挑及双打，双方交换出生侧；每场受测机体均造成伤害，1 场走到时限结算。逐阵容结果见 `validation/part-trials.json`。
+155 项 Rust 逻辑与集成测试通过。1,116 场固定阵容回放覆盖三张地图、单挑及双打，双方交换出生侧；每场受测机体均造成伤害，2 场走到时限结算。逐阵容结果见 `validation/part-trials.json`。
 
 640×480 浏览器成品通过七件武装的 A／R1 操作、六种 R2 试招、25 件部件试驾、手柄教程和双打结算。
 
@@ -210,10 +218,10 @@ ARM64 掌机包、WASM 浏览器包及共享资源包均已构建并通过审计
 
 ## 包体与实机范围
 
-- 本轮掌机 ARM64 包、浏览器 WASM 包、共享资源与校验和收录在 `dist/rebalanced-combat/Mech-Designer-Parts.zip`。ZIP 内容与磁盘成品逐项一致。
+- 掌机 ARM64 包、浏览器 WASM 包、共享资源与校验和收录在 `dist/awakening-supply/Mech-Designer-Parts.zip`。ZIP 内容与磁盘成品逐项一致。
 - 应用 ID 为 `com.reasno.mech-designer`。`scripts/pack.py verify` 核对文件清单、逐项 CHECKSUMS、共享包大小与 SHA-256、原生入口执行权限、ELF64 AArch64 机器类型与 Runtime raylib ABI、WASM 版本头、两种 Mac 架构的 Mach-O 类型、宿主路径及凭据特征。各包整体的 SHA-256 记录在 `SHA256SUMS.txt`。
 - R36S 直装包由 `scripts/bundle-handheld.py` 从同版本双端包生成；安装器备份已有机库存档并逐项核验设备上的程序和资源。本轮掌机成品的操作手感、帧率和长时间运行待真机验证。
 
 ## 复现入口
 
-`scripts/dev.sh test` 运行逻辑测试；`cargo run --release --no-default-features --locked --example part_trials` 运行 1,116 场战术回放。通过 HTTP 提供 `dist/rebalanced-combat/web/`，用 `MECH_PLAY_URL` 指定地址，运行 `web/part-profiles-test.mjs`、`web/weapon-test.mjs`、`web/technique-test.mjs`、`web/controller-test.mjs` 和 `web/awakening-test.mjs`。可用 `MECH_PLAYWRIGHT`、`MECH_BROWSER`、`MECH_SHOTS` 指定依赖、浏览器和截图目录。
+`scripts/dev.sh test` 运行逻辑测试；`cargo run --release --no-default-features --locked --example part_trials` 运行 1,116 场战术回放。通过 HTTP 提供 `dist/awakening-supply/web/`，用 `MECH_PLAY_URL` 指定地址，运行 `web/supply-test.mjs`、`web/awakening-test.mjs`、`web/weapon-test.mjs`、`web/controller-test.mjs`。可用 `MECH_PLAYWRIGHT`、`MECH_BROWSER`、`MECH_SHOTS` 指定依赖、浏览器和截图目录。
